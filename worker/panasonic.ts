@@ -223,6 +223,7 @@ export interface TankStatus {
 // `status` of a unit as the cloud sends it. Only what the Worker reads is typed.
 export interface DeviceStatus {
   operationMode?: number; // 1 heat, 2 cool, 3 auto (heating), 4 auto (cooling), 99 off
+  coolMode?: number; // not 0: the unit can cool
   direction?: number; // 0 idle, 1 zones, 2 tank
   pumpDuty?: number;
   deiceStatus?: number;
@@ -246,6 +247,12 @@ export async function deviceStatus(s: Session, guid: string, direct: boolean): P
   const body = await transfer(s, `/remote/v1/api/devices?gwid=${encodeURIComponent(guid)}&deviceDirect=${direct ? 1 : 0}`, "GET");
   if (!body.status) throw new PanasonicError("status (empty)", 200, null);
   return { name: String(body.a2wName ?? ""), status: body.status as DeviceStatus };
+}
+
+// Changes settings of the unit. `change` is a partial status in the written
+// form, which differs from the read one for some fields (see worker/control.ts).
+export async function setDevice(s: Session, guid: string, change: Record<string, unknown>): Promise<void> {
+  await transfer(s, "/remote/v1/api/devices", "POST", { gwid: guid, ...change });
 }
 
 export interface Bucket {

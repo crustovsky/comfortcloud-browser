@@ -5,7 +5,8 @@
 
 import type { Config } from "./config";
 import { deleteMeta, getMeta, getMetaJson, setMeta } from "./meta";
-import { CODE, LoginNeededError, PanasonicError, clientId, consumption, deviceStatus, devices, pickVersion, refresh, type DeviceStatus, type Session } from "./panasonic";
+import { changeBody } from "./control";
+import { CODE, LoginNeededError, PanasonicError, clientId, consumption, deviceStatus, devices, pickVersion, refresh, setDevice, type DeviceStatus, type Session } from "./panasonic";
 import { rollupDay, toHourly, toSample, type Hourly, type Sample } from "./rollup";
 import { addDays, dayStart, localDay, localParts } from "./time";
 
@@ -186,18 +187,80 @@ async function withSession<T>(db: D1Database, cfg: Config, work: (s: Session) =>
   }
 }
 
+// One status read, stored as a sample and as `latest`. The unit itself first;
+// the cloud's copy if it does not answer.
+async function readStatus(db: D1Database, s: Session, guid: string): Promise<void> {
+  const now = nowS();
+  let direct = true;
+  let read: { name: string; status: DeviceStatus };
+  await countCall(db);
+  try {
+    read = await deviceStatus(s, guid, true);
+  } catch (e) {
+    if (!(e instanceof PanasonicError) || e.busy || e.status === 401 || e.code === CODE.TERMS || e.code === CODE.APP_VERSION) throw e;
+    direct = false;
+    await countCall(db);
+    read = await deviceStatus(s, guid, false);
+  }
+  const sample = toSample(read.status, now, direct);
+  await storeSample(db, sample);
+  await setMeta(db, "latest", { fetchedAt: now, name: read.name, status: read.status, sample } satisfies Latest);
+}
+
+// What a failed call means for the polling that follows.
+async function noteFailure(db: D1Database, e: unknown): Promise<void> {
+  if (e instanceof LoginNeededError) await setMeta(db, "auth", "login");
+  else if (e instanceof PanasonicError && (e.code === CODE.TERMS || e.code === CODE.APP_VERSION)) {
+    // Nothing will work until somebody acts; look again once an hour.
+    await setMeta(db, "auth", e.code === CODE.TERMS ? "terms" : "version");
+    await scheduleBackoff(db, BACKOFF_MAX_S);
+  } else if (e instanceof PanasonicError && e.busy) await scheduleBackoff(db, e.retryAfterS);
+}
+
+// Why Panasonic must not be called right now, if it must not.
+async function paused(db: D1Database): Promise<string | null> {
+  if ((await getMeta(db, "auth")) === "login") return "a new Panasonic login is needed";
+  const until = Number(await getMeta(db, "backoff_until"));
+  return until && until > nowS() ? `paused until ${new Date(until * 1000).toISOString()}` : null;
+}
+
+// One change from the Live page: checked against the last status, sent once,
+// and the unit read again so the page shows what it made of it.
+export async function runSet(env: Env, cfg: Config, key: string, value: unknown): Promise<{ http: number; error?: string }> {
+  const db = env.DB;
+  const latest = await getMetaJson<Latest>(db, "latest");
+  if (!latest) return { http: 409, error: "no status has been read yet" };
+  const change = changeBody(key, value, latest.status);
+  if (typeof change === "string") return { http: 400, error: change };
+  const why = await paused(db);
+  if (why) return { http: 409, error: why };
+  if (!(await lock(db))) return { http: 409, error: "a poll is running, try again in a moment" };
+
+  try {
+    await withSession(db, cfg, async (s) => {
+      const guid = await device(db, cfg, s);
+      await countCall(db);
+      await setDevice(s, guid, change);
+      await readStatus(db, s, guid);
+    });
+    return { http: 200 };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    await noteFailure(db, e);
+    console.error(JSON.stringify({ message: "set failed", key, error }));
+    return { http: 502, error };
+  } finally {
+    await deleteMeta(db, "lock");
+  }
+}
+
 export async function runPoll(env: Env, cfg: Config, reason: string): Promise<PollResult> {
   const db = env.DB;
   const result: PollResult = { reason, stored: false };
 
-  const auth = ((await getMeta(db, "auth")) ?? "") as AuthState;
-  if (auth === "login") {
-    result.skipped = "a new Panasonic login is needed";
-    return result;
-  }
-  const backoffUntil = Number(await getMeta(db, "backoff_until"));
-  if (backoffUntil && backoffUntil > nowS()) {
-    result.skipped = `paused until ${new Date(backoffUntil * 1000).toISOString()}`;
+  const why = await paused(db);
+  if (why) {
+    result.skipped = why;
     return result;
   }
   if (!(await lock(db))) {
@@ -209,22 +272,7 @@ export async function runPoll(env: Env, cfg: Config, reason: string): Promise<Po
     await withSession(db, cfg, async (s) => {
       const guid = await device(db, cfg, s);
       const now = nowS();
-
-      // The unit itself first; the cloud's copy if it does not answer.
-      let direct = true;
-      let read: { name: string; status: DeviceStatus };
-      await countCall(db);
-      try {
-        read = await deviceStatus(s, guid, true);
-      } catch (e) {
-        if (!(e instanceof PanasonicError) || e.busy || e.status === 401 || e.code === CODE.TERMS || e.code === CODE.APP_VERSION) throw e;
-        direct = false;
-        await countCall(db);
-        read = await deviceStatus(s, guid, false);
-      }
-      const sample = toSample(read.status, now, direct);
-      await storeSample(db, sample);
-      await setMeta(db, "latest", { fetchedAt: now, name: read.name, status: read.status, sample } satisfies Latest);
+      await readStatus(db, s, guid);
       result.stored = true;
 
       // Energy: once per clock hour, and yesterday once more when it is complete.
@@ -242,12 +290,7 @@ export async function runPoll(env: Env, cfg: Config, reason: string): Promise<Po
     for (const k of ["auth", "backoff_until", "backoff_s"]) await deleteMeta(db, k);
   } catch (e) {
     result.error = e instanceof Error ? e.message : String(e);
-    if (e instanceof LoginNeededError) await setMeta(db, "auth", "login");
-    else if (e instanceof PanasonicError && (e.code === CODE.TERMS || e.code === CODE.APP_VERSION)) {
-      // Nothing will work until somebody acts; look again once an hour.
-      await setMeta(db, "auth", e.code === CODE.TERMS ? "terms" : "version");
-      await scheduleBackoff(db, BACKOFF_MAX_S);
-    } else if (e instanceof PanasonicError && e.busy) await scheduleBackoff(db, e.retryAfterS);
+    await noteFailure(db, e);
     console.error(JSON.stringify({ message: "poll failed", reason, error: result.error }));
   } finally {
     await setMeta(db, "last_run", { at: nowS(), ...result });

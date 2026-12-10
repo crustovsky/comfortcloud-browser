@@ -16,15 +16,15 @@ import Base from "../layouts/Base.astro";
         <div class="card-head"><h2>Temperatures</h2></div>
         <div class="temps" id="temps"></div>
       </div>
-    </div>
-    <div class="col side">
       <div class="card">
         <div class="card-head"><h2>Today</h2><a href="/day">Day chart</a></div>
         <div id="today"></div>
       </div>
-      <div class="card">
-        <div class="card-head"><h2>Settings</h2><span class="when">read only</span></div>
-        <div class="stats" id="settings"></div>
+    </div>
+    <div class="col side">
+      <div class="card settings-card">
+        <div class="card-head"><h2>Settings</h2><span class="when" id="set-info"></span></div>
+        <div class="settings" id="controls"></div>
       </div>
     </div>
     <div class="full device" id="device"></div>
@@ -32,7 +32,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, AUTH_NOTE, deg, kwh, MODE_LABEL, money, nw, POWERFUL_LABEL, QUIET_LABEL, SPECIAL_LABEL, splitBar, stat, STATE_LABEL, timeAgo, total, val, type AppConfig, type Latest, type State } from "../lib/api";
+  import { api, AUTH_NOTE, deg, kwh, money, nw, SPECIAL_LABEL, splitBar, stat, STATE_LABEL, timeAgo, total, val, type AppConfig, type Latest, type State } from "../lib/api";
 
   const ICON: Record<State, string> = {
     heating: `<path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-9.5z" fill="currentColor"/>`,
@@ -59,9 +59,33 @@ import Base from "../layouts/Base.astro";
   // A status older than this is no longer what the unit is doing.
   const STALE_S = 20 * 60;
 
-  function temp(label: string, now: number | null, set: number | null, on: boolean, note = ""): string {
-    return `<div class="temp"${on ? "" : " data-off"}><div class="label">${label}</div><div class="value">${deg(now)}</div>` +
-      `<div class="sub">${on ? (set == null ? "on" : `set to ${deg(set)}`) : "off"}${note ? ` · ${note}` : ""}</div></div>`;
+  // A reading with the target under it, changed with the two buttons. A value
+  // tapped but not sent yet is shown in place of the unit's.
+  const pending: Record<string, { value: number; timer: number }> = {};
+  function tile(key: string, label: string, now: number | null, set: number | null, on: boolean, range: { min: number | null; max: number | null }, what: string, shift = false): string {
+    const value = pending[key]?.value ?? set;
+    const text = value == null ? "–" : shift ? `${value > 0 ? "+" : ""}${value}°` : `${value}°`;
+    const stepper = value == null || range.min == null || range.max == null
+      ? ""
+      : `<div class="stepper" data-key="${key}" data-value="${value}" data-min="${range.min}" data-max="${range.max}"${pending[key] ? " data-pending" : ""}>` +
+        `<button data-step="-1" aria-label="Lower ${what}"${value <= range.min ? " disabled" : ""}>−</button>` +
+        `<div class="target"><span class="label">${what}${on ? "" : " · off"}</span><b>${text}</b></div>` +
+        `<button data-step="1" aria-label="Raise ${what}"${value >= range.max ? " disabled" : ""}>+</button></div>`;
+    return `<div class="temp"${on ? "" : " data-off"}><div class="label">${label}</div><div class="value">${deg(now)}</div>${stepper || `<div class="sub">${on ? "on" : "off"}</div>`}</div>`;
+  }
+  let last: Latest | null = null;
+  function temps() {
+    const s = last?.sample;
+    if (!s) return;
+    // With a setpoint range of a few degrees around zero the "setpoint" is a
+    // shift of the heating curve, and the reading is the water, not the room.
+    const zones = cfg.zones.length ? cfg.zones : [{ id: 1, name: "Zone 1", sensor: null, min: null, max: null }];
+    $("temps").innerHTML =
+      zones.map((z) => {
+        const two = z.id === 2;
+        const shift = z.min != null && z.max != null && z.min < 0 && z.max <= 10;
+        return tile(`zone${z.id}`, z.name, two ? s.zone2_now : s.zone1_now, two ? s.zone2_set : s.zone1_set, (two ? s.zone2_on : s.zone1_on) === 1, z, shift ? "curve shift" : "target", shift);
+      }).join("") + (cfg.tank ? tile("tank", "Hot water", s.tank_now, s.tank_set, s.tank_on === 1, cfg.tank, "target") : "");
   }
 
   async function load() {
@@ -83,18 +107,8 @@ import Base from "../layouts/Base.astro";
       `<div><div class="state-name">${STATE_LABEL[d.state]}</div><div class="state-note">${d.state === "fault" && faults ? faults : NOTE[d.state]}</div></div></div>` +
       `<div class="figure"><div class="value">${deg(s.outdoor)}</div><div class="sub">outdoors</div></div></div>`;
 
-    // With a setpoint range of a few degrees around zero the "setpoint" is a
-    // shift of the heating curve, and the reading is the water, not the room.
-    const zones = cfg.zones.length ? cfg.zones : [{ id: 1, name: "Zone 1", sensor: null, min: null, max: null }];
-    $("temps").innerHTML =
-      zones.map((z) => {
-        const now = z.id === 2 ? s.zone2_now : s.zone1_now;
-        const set = z.id === 2 ? s.zone2_set : s.zone1_set;
-        const on = (z.id === 2 ? s.zone2_on : s.zone1_on) === 1;
-        const shift = z.min != null && z.max != null && z.min < 0 && z.max <= 10;
-        return `<div class="temp"${on ? "" : " data-off"}><div class="label">${z.name}</div><div class="value">${deg(now)}</div>` +
-          `<div class="sub">${on ? (set == null ? "on" : shift ? `curve shifted by ${set > 0 ? "+" : ""}${set}°` : `set to ${deg(set)}`) : "off"}</div></div>`;
-      }).join("") + (cfg.tank ? temp("Hot water", s.tank_now, s.tank_set, s.tank_on === 1) : "");
+    last = d;
+    temps();
 
     const t = d.today;
     const currency = cfg.tariff?.currency;
@@ -105,16 +119,17 @@ import Base from "../layouts/Base.astro";
         `<p class="hint" style="min-height: 0">${nw("Energy is the unit's own estimate,")} ${nw("not a meter reading.")}</p>`
       : `<p class="empty">No energy reported for today yet.</p>`;
 
-    $("settings").innerHTML = [
-      stat("Mode", MODE_LABEL[s.mode ?? -1] ?? String(s.mode ?? "–")),
-      stat("Quiet", QUIET_LABEL[s.quiet ?? 0] ?? String(s.quiet)),
-      stat("Powerful", POWERFUL_LABEL[s.powerful ?? 0] ?? String(s.powerful)),
-      stat("Preset", SPECIAL_LABEL[s.special ?? 0] ?? String(s.special)),
-    ].join("");
+    // The buttons show what the unit is set to.
+    const shown: Record<string, string> = {
+      quiet: String(s.quiet ?? 0), powerful: String(s.powerful ?? 0), force_dhw: String(d.status?.forceDHW ?? 0),
+      mode: ({ 1: "heat", 2: "cool", 3: "auto", 4: "auto" } as Record<number, string>)[s.mode ?? -1] ?? "",
+    };
+    for (const b of controls.querySelectorAll("button")) b.setAttribute("aria-pressed", String(shown[b.dataset.key!] === b.dataset.value));
 
     const st = d.status ?? {};
     const facts: [string, string][] = [
       ["Adapter", cfg.adapter ?? "–"],
+      ...(s.special ? [["Preset", SPECIAL_LABEL[s.special] ?? String(s.special)] as [string, string]] : []),
       ["Pump", s.pump_duty == null ? "–" : String(s.pump_duty)],
       ["Direction", ({ 0: "idle", 1: "zones", 2: "tank" } as Record<number, string>)[s.direction ?? -1] ?? String(s.direction ?? "–")],
       ...(st.waterPressure != null ? [["Water pressure", String(st.waterPressure)] as [string, string]] : []),
@@ -124,6 +139,56 @@ import Base from "../layouts/Base.astro";
     ];
     $("device").innerHTML = facts.map(([k, v]) => `<div><span class="label">${k}</span>${v}</div>`).join("");
   }
+
+  // One row of buttons per setting.
+  const controls = $("controls");
+  const setInfo = $("set-info");
+  const row = (key: string, label: string, options: [string | number, string][]) =>
+    `<div class="setting"><span class="label">${label}</span><div class="seg wide" role="group" aria-label="${label}">` +
+    `${options.map(([v, t]) => `<button data-key="${key}" data-value="${v}">${t}</button>`).join("")}</div></div>`;
+  controls.innerHTML = [
+    // A unit that only heats has no mode to choose.
+    ...(cfg.cooling ? [row("mode", "Mode", [["heat", "Heat"], ["cool", "Cool"], ["auto", "Auto"]])] : []),
+    row("quiet", "Quiet", [[0, "Off"], [1, "1"], [2, "2"], [3, "3"]]),
+    row("powerful", "Powerful", [[0, "Off"], [1, "30 min"], [2, "60 min"], [3, "90 min"]]),
+    ...(cfg.tank ? [row("force_dhw", "Heat water now", [[0, "Off"], [1, "On"]])] : []),
+  ].join("");
+
+  async function send(key: string, value: string | number) {
+    setInfo.textContent = "Sending…";
+    document.body.toggleAttribute("data-sending", true);
+    try {
+      await api("/api/set", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [key]: value }) });
+      setInfo.textContent = "Sent";
+    } catch (err) {
+      setInfo.textContent = `Failed: ${err instanceof Error ? err.message : err}`;
+    }
+    delete pending[key];
+    document.body.toggleAttribute("data-sending", false);
+    await load();
+  }
+
+  controls.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("button");
+    if (!b || b.getAttribute("aria-pressed") === "true") return;
+    const key = b.dataset.key!;
+    if (key === "mode" && !confirm(`Switch the unit to ${b.textContent}?`)) return;
+    send(key, key === "mode" ? b.dataset.value! : Number(b.dataset.value));
+  });
+
+  // Taps on a stepper add up; the result is sent once they stop.
+  const SETTLE_MS = 1200;
+  $("temps").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("button");
+    const box = b?.closest<HTMLElement>(".stepper");
+    if (!b || !box) return;
+    const key = box.dataset.key!;
+    const value = Math.min(Number(box.dataset.max), Math.max(Number(box.dataset.min), Number(box.dataset.value) + Number(b.dataset.step)));
+    clearTimeout(pending[key]?.timer);
+    pending[key] = { value, timer: window.setTimeout(() => send(key, value), SETTLE_MS) };
+    setInfo.textContent = "";
+    temps();
+  });
 
   const pollBtn = $("poll") as HTMLButtonElement;
   pollBtn.addEventListener("click", async () => {

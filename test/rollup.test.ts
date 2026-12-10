@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { changeBody } from "../worker/control";
 import { addCost, energyCost } from "../worker/cost";
 import { utcOffset } from "../worker/ingest";
 import type { DeviceStatus } from "../worker/panasonic";
@@ -102,5 +103,39 @@ describe("utcOffset", () => {
     expect(utcOffset(Date.UTC(2026, 6, 10, 12) / 1000, "Europe/Warsaw")).toBe("+02:00");
     expect(utcOffset(Date.UTC(2026, 6, 10, 12) / 1000, "America/St_Johns")).toBe("-02:30");
     expect(utcOffset(Date.UTC(2026, 6, 10, 12) / 1000, "UTC")).toBe("+00:00");
+  });
+});
+
+describe("changeBody", () => {
+  const curve: DeviceStatus = {
+    operationMode: 1, coolMode: 1,
+    zoneStatus: [{ zoneId: 1, operationStatus: 1, heatSet: -5, heatMin: -5, heatMax: 5 }],
+    tankStatus: { operationStatus: 0, heatSet: 52, heatMin: 40, heatMax: 65 },
+  };
+  it("keeps a zone target inside the unit's range", () => {
+    expect(changeBody("zone1", -2, curve)).toEqual({ zoneStatus: [{ zoneId: 1, heatSet: -2 }] });
+    expect(typeof changeBody("zone1", 6, curve)).toBe("string");
+    expect(typeof changeBody("zone1", 1.5, curve)).toBe("string");
+    expect(typeof changeBody("zone2", 0, curve)).toBe("string");
+  });
+  it("keeps the tank target inside the unit's range", () => {
+    expect(changeBody("tank", 48, curve)).toEqual({ tankStatus: { heatSet: 48 } });
+    expect(typeof changeBody("tank", 70, curve)).toBe("string");
+  });
+  it("writes powerful under its request name", () => {
+    expect(changeBody("powerful", 2, curve)).toEqual({ powerfulRequest: 2 });
+    expect(changeBody("quiet", 3, curve)).toEqual({ quietMode: 3 });
+    expect(changeBody("force_dhw", 1, curve)).toEqual({ forceDHW: 1 });
+    expect(typeof changeBody("quiet", 4, curve)).toBe("string");
+  });
+  it("writes the mode in its own codes and leaves on and off alone", () => {
+    expect(changeBody("mode", "auto", curve)).toEqual({ operationMode: 8, operationStatus: 1, zoneStatus: [{ zoneId: 1, operationStatus: 1 }], tankStatus: { operationStatus: 0 } });
+    expect(typeof changeBody("mode", 1, curve)).toBe("string");
+    expect(typeof changeBody("mode", "cool", { ...curve, coolMode: 0 })).toBe("string");
+    expect(typeof changeBody("mode", "heat", { ...curve, zoneStatus: [{ zoneId: 1, operationStatus: 0 }] })).toBe("string");
+  });
+  it("refuses everything else", () => {
+    expect(typeof changeBody("specialStatus", 1, curve)).toBe("string");
+    expect(typeof changeBody("operationStatus", 0, curve)).toBe("string");
   });
 });

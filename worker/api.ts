@@ -2,7 +2,7 @@
 
 import type { Config } from "./config";
 import { addCost, energyCost, type Cost } from "./cost";
-import { rollupRange, runPoll, type Latest } from "./ingest";
+import { rollupRange, runPoll, runSet, type Latest } from "./ingest";
 import { getMeta, getMetaJson } from "./meta";
 import { stateOf, type Daily, type Hourly, type Sample } from "./rollup";
 import { periodFor } from "./tariff";
@@ -50,6 +50,7 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       zones: (latest?.status.zoneStatus ?? []).map((z) => ({ id: z.zoneId, name: z.zoneName ?? `Zone ${z.zoneId}`, sensor: z.zoneSensor ?? null, min: z.heatMin ?? null, max: z.heatMax ?? null })),
       tank: latest?.status.tankStatus ? { min: latest.status.tankStatus.heatMin ?? null, max: latest.status.tankStatus.heatMax ?? null } : null,
       adapter: latest?.status.serviceType ?? null,
+      cooling: !!latest?.status.coolMode,
     });
   }
 
@@ -129,6 +130,15 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     const last = await getMetaJson<{ at: number }>(db, "last_run");
     if (last && now - last.at < MANUAL_MIN_GAP_S) return json({ error: `polled ${now - last.at} s ago, wait a minute` }, 429);
     return json(await runPoll(env, cfg, "manual"));
+  }
+
+  // Changes one setting of the unit: { "quiet": 2 }. See worker/control.ts.
+  if (request.method === "POST" && path === "/api/set") {
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const entries = body && typeof body === "object" ? Object.entries(body) : [];
+    if (entries.length !== 1) return json({ error: "one setting per request expected" }, 400);
+    const { http, error } = await runSet(env, cfg, entries[0][0], entries[0][1]);
+    return json(error ? { error } : { sent: body }, http);
   }
 
   // Recomputes the days from the stored hours, after OFFPEAK_* or TIMEZONE changed.

@@ -77,6 +77,7 @@ export interface AppConfig {
   zones: { id: number; name: string; sensor: number | null; min: number | null; max: number | null }[];
   tank: { min: number | null; max: number | null } | null;
   adapter: string | null;
+  cooling: boolean;
 }
 
 export const STATE_LABEL: Record<State, string> = { fault: "Fault", off: "Off", defrost: "Defrosting", water: "Heating water", heating: "Heating", cooling: "Cooling", idle: "Idle" };

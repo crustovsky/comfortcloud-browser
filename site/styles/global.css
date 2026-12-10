@@ -263,11 +263,9 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 .live-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .live-grid .col { display: grid; gap: 12px; min-width: 0; }
 .live-grid .full { grid-column: 1 / -1; }
-/* One column on a phone: the state, then the controls, then the detail. */
+/* One column on a phone. */
 @media (max-width: 760px) {
   .live-grid { grid-template-columns: minmax(0, 1fr); }
-  .live-grid #hero { order: -2; }
-  .live-grid .side { order: -1; }
 }
 
 /* The charger's state, readable before any text: colour, icon and size. */
@@ -368,3 +366,34 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 .temp .value { font-size: var(--fs-xl); font-weight: 750; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .temp .sub { color: var(--text-2); font-size: var(--fs-sm); }
 .temp[data-off] .value { color: var(--text-3); }
+
+/* Settings, sized for fingers: the page is mostly used on a tablet. */
+.stepper { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.stepper button { flex: none; width: 52px; height: 46px; padding: 0; font-size: 22px; font-weight: 500; line-height: 1; border-radius: 10px; }
+.stepper .target { flex: 1; min-width: 0; display: grid; justify-items: center; gap: 1px; }
+.stepper .target b { font-size: var(--fs-lg); font-weight: 650; font-variant-numeric: tabular-nums; }
+.stepper[data-pending] .target b { color: var(--st-heat); }
+.settings { display: grid; gap: 10px; }
+/* Two equal columns of the same height: readings on the left, settings on
+   the right, whose rows share the height the readings need. */
+@media (min-width: 761px) {
+  .live-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  .live-grid .col { grid-template-rows: auto 1fr; }
+  .live-grid .col.side { grid-template-rows: 1fr; }
+  .settings-card { display: flex; flex-direction: column; }
+  .settings-card .settings { flex: 1; grid-auto-rows: minmax(46px, 1fr); }
+  .settings-card .setting .seg.wide { height: 100%; max-height: 64px; }
+}
+.setting { display: grid; grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 12px; }
+.setting .seg.wide button { min-height: 46px; padding: 0 6px; }
+.setting button[aria-pressed="true"], .setting button[aria-pressed="true"]:hover { background: var(--st-heat); border-color: var(--st-heat); color: #fff; }
+.setting .seg.wide button { flex: 1 1 0; min-width: 0; }
+.temps { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.stepper .target .label { white-space: nowrap; }
+/* Narrow cards (a tablet held upright): the name goes above its buttons. */
+@media (max-width: 1000px) {
+  .setting { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .settings-card .settings { grid-auto-rows: auto; align-content: start; gap: 18px; }
+  .settings-card .setting .seg.wide { height: 52px; }
+}
+body[data-sending] .setting button, body[data-sending] .stepper button { pointer-events: none; opacity: 0.55; }

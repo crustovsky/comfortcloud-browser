@@ -40,7 +40,7 @@ export default {
 // Read-only JSON API for other Workers in this account (the home dashboard),
 // reached over a service binding with `entrypoint = "Internal"`. Named
 // entrypoints are never exposed on a route, so the Access gate above does not
-// apply here. GET /api/* only; poll and rollup stay behind the default export.
+// apply here. GET /api/* only; poll, rollup and set stay behind the default export.
 export class Internal extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);

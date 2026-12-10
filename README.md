@@ -83,7 +83,9 @@ Panasonic Comfort Cloud  <--  Worker (cron every 5 minutes)  -->  D1 (samples, h
 
 **Energy.** Panasonic reports kWh per local clock hour for heating, cooling and hot water, with the mean outdoor temperature. Days are sums of those hours, split into the tariff's peak and off-peak hours. Hours before the first poll are not fetched.
 
-**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/monthly`, `POST /api/poll` (at most once a minute), `POST /api/rollup?from=&to=`.
+**API** (same origin, behind Access): `GET /api/config`, `GET /api/status`, `GET /api/latest`, `GET /api/day?date=YYYY-MM-DD`, `GET /api/daily?from=&to=`, `GET /api/monthly`, `POST /api/poll` (at most once a minute), `POST /api/rollup?from=&to=`, `POST /api/set`.
+
+**Settings**: the Live page can change the target of each zone (a temperature, or the shift of the heating curve), the hot water target, the mode (heat, cool, auto), quiet, powerful and forced hot water. `POST /api/set` takes one setting per request, such as `{ "quiet": 2 }` (keys `zone1`, `zone2`, `tank`, `mode`, `quiet`, `powerful`, `force_dhw`), checks it against the ranges the unit reported, sends it once and reads the unit again. Turning the unit, a zone or the tank on or off and the eco and comfort presets are not offered.
 
 Other Workers in the account reach the read-only part over a service binding with `entrypoint = "Internal"`, which serves `GET /api/*` without the Access gate.
 
