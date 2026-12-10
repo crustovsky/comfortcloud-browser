@@ -1,0 +1,169 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Day" current="day">
+  <div class="page-head">
+    <h1>Day</h1>
+    <span class="muted small" id="info"></span>
+  </div>
+  <div class="toolbar">
+    <button id="prev" aria-label="Previous day">←</button>
+    <input type="date" id="date" />
+    <button id="next" aria-label="Next day">→</button>
+    <button id="today">Today</button>
+  </div>
+  <div class="tiles fit" id="totals"></div>
+
+  <h2>Temperatures</h2>
+  <div class="card">
+    <div class="legend">
+      <span style="--c: var(--st-heat)">heating</span>
+      <span style="--c: var(--st-water)">hot water</span>
+      <span style="--c: var(--st-defrost)">defrost</span>
+    </div>
+    <div id="temps" class="chart"></div>
+  </div>
+
+  <h2>Energy per hour</h2>
+  <div class="card">
+    <div class="legend">
+      <span style="--c: var(--heat)">Heating</span>
+      <span style="--c: var(--tank)">Hot water</span>
+      <span style="--c: var(--cool)">Cooling</span>
+    </div>
+    <div id="energy"></div>
+    <p class="hint" style="min-height: 0" id="zones"></p>
+  </div>
+</Base>
+
+<script>
+  import { addDays, api, cssVar, deg, kwh, money, nw, qs, setQs, tile, todayIn, total, type AppConfig, type Daily, type Hourly, type Sample } from "../lib/api";
+  import { barChart } from "../lib/bars";
+  import { axisStyle, fitWidth, tzDate, uPlot, type Band } from "../lib/charts";
+
+  interface DayResponse { day: string; start: number; end: number; rows: Sample[]; hours: Hourly[]; daily: Daily | null; zones: { start: number; end: number; zone: "peak" | "offpeak" }[]; firstDay: string | null }
+
+  const cfg = await api<AppConfig>("/api/config");
+  const tz = cfg.timezone;
+  const $ = (id: string) => document.getElementById(id)!;
+  const dateEl = $("date") as HTMLInputElement;
+  const tempsEl = $("temps");
+  let bands: Band[] = [];
+
+  const series = (label: string, color: string, extra: Partial<uPlot.Series> = {}): uPlot.Series => ({
+    label,
+    stroke: cssVar(color),
+    width: 2,
+    spanGaps: false,
+    value: (_u, v) => (v == null ? "–" : `${v}°`),
+    ...extra,
+  });
+  const zoneNames = cfg.zones.length ? cfg.zones.map((z) => z.name) : ["Zone 1"];
+  const hhmm = (t: number) => uPlot.fmtDate("{HH}:{mm}")(tzDate(tz)(t));
+  const plot = new uPlot(
+    {
+      width: tempsEl.clientWidth,
+      height: 320,
+      tzDate: tzDate(tz),
+      cursor: { points: { size: 8 } },
+      legend: { live: true },
+      axes: [
+        { ...axisStyle(), values: (_u, vals) => vals.map(hhmm) },
+        { ...axisStyle(), size: 46, values: (_u, vals) => vals.map((v) => `${v}°`) },
+      ],
+      scales: { x: { time: true } },
+      series: [
+        { label: "Time", value: (_u, v) => (v == null ? "" : hhmm(v)) },
+        series("Outdoors", "--outdoor", { width: 1.5 }),
+        series(zoneNames[0], "--heat"),
+        ...(zoneNames[1] ? [series(zoneNames[1], "--pv")] : []),
+        ...(cfg.tank ? [series("Hot water", "--tank")] : []),
+      ],
+      // What the unit was doing, as bands behind the lines.
+      plugins: [{
+        hooks: {
+          drawClear: (u) => {
+            const { ctx, bbox } = u;
+            ctx.save();
+            for (const b of bands) {
+              const x0 = Math.max(u.valToPos(b.start, "x", true), bbox.left);
+              const x1 = Math.min(u.valToPos(b.end, "x", true), bbox.left + bbox.width);
+              ctx.fillStyle = b.color;
+              if (x1 > x0) ctx.fillRect(x0, bbox.top, x1 - x0, bbox.height);
+            }
+            ctx.restore();
+          },
+        },
+      }],
+    },
+    [[], [], [], ...(zoneNames[1] ? [[]] : []), ...(cfg.tank ? [[]] : [])] as uPlot.AlignedData,
+    tempsEl,
+  );
+  fitWidth(tempsEl, [plot]);
+  document.fonts?.ready.then(() => plot.redraw(false));
+
+  const STATE_COLOR: Record<string, string> = { heating: "--st-heat", water: "--st-water", defrost: "--st-defrost" };
+
+  async function load(day: string) {
+    const d = await api<DayResponse>(`/api/day?date=${day}`);
+    dateEl.value = d.day;
+    setQs({ date: d.day });
+    ($("next") as HTMLButtonElement).disabled = d.day >= todayIn(tz);
+    ($("prev") as HTMLButtonElement).disabled = d.firstDay != null && d.day <= d.firstDay;
+    $("info").textContent = d.rows.length ? `${d.rows.length} readings` : "No readings on this day.";
+
+    // A reading stands until the next one, for at most two polls.
+    bands = d.rows.flatMap((r, i) => {
+      const color = STATE_COLOR[r.state ?? ""];
+      const end = Math.min(d.rows[i + 1]?.ts ?? r.ts + 300, r.ts + 660);
+      return color ? [{ start: r.ts, end, color: cssVar(color) + "30" }] : [];
+    });
+    const ts = d.rows.map((r) => r.ts);
+    plot.setData([
+      ts,
+      d.rows.map((r) => r.outdoor),
+      d.rows.map((r) => r.zone1_now),
+      ...(zoneNames[1] ? [d.rows.map((r) => r.zone2_now)] : []),
+      ...(cfg.tank ? [d.rows.map((r) => r.tank_now)] : []),
+    ] as uPlot.AlignedData);
+    plot.setScale("x", { min: d.start, max: d.end });
+
+    const hours = Array.from({ length: 24 }, (_, h) => `${d.day} ${String(h).padStart(2, "0")}`);
+    const at = new Map(d.hours.map((h) => [h.hour, h]));
+    barChart($("energy"), {
+      labels: hours,
+      tick: (l) => l.slice(11),
+      unit: "kWh",
+      stacked: true,
+      series: [
+        { name: "Heating", color: "var(--heat)", values: hours.map((h) => at.get(h)?.heat_kwh ?? null) },
+        { name: "Hot water", color: "var(--tank)", values: hours.map((h) => at.get(h)?.tank_kwh ?? null) },
+        { name: "Cooling", color: "var(--cool)", values: hours.map((h) => at.get(h)?.cool_kwh ?? null) },
+      ],
+    });
+    const off = d.zones.filter((z) => z.zone === "offpeak").map((z) => `${hhmm(z.start)} to ${hhmm(z.end)}`);
+    $("zones").textContent = off.length && d.zones.some((z) => z.zone === "peak") ? `Off-peak hours: ${off.join(", ")}.` : "";
+
+    const t = d.daily;
+    const currency = cfg.tariff?.currency;
+    $("totals").innerHTML = t
+      ? [
+          tile("Energy", kwh(total(t)), "kWh", nw("the unit's own estimate")),
+          tile("Heating", kwh(t.heat_kwh), "kWh", "", "heat"),
+          ...(cfg.tank ? [tile("Hot water", kwh(t.tank_kwh), "kWh", "", "tank")] : []),
+          ...(t.cool_kwh > 0 ? [tile("Cooling", kwh(t.cool_kwh), "kWh", "", "cool")] : []),
+          tile("Off-peak hours", kwh(t.offpeak_kwh), "kWh", total(t) > 0 ? `${Math.round((100 * t.offpeak_kwh) / total(t))}% of the energy` : "", "offpeak"),
+          tile("Outdoors", deg(t.outdoor, 1), "", "mean of the day"),
+          ...(t.cost && currency ? [tile("At grid prices", money(t.cost.total, currency), "", nw("if all of it came from the grid"))] : []),
+        ].join("")
+      : "";
+  }
+
+  const go = (day: string) => load(day).catch((e) => ($("info").textContent = e.message));
+  $("prev").addEventListener("click", () => go(addDays(dateEl.value, -1)));
+  $("next").addEventListener("click", () => go(addDays(dateEl.value, 1)));
+  $("today").addEventListener("click", () => go(todayIn(tz)));
+  dateEl.addEventListener("change", () => dateEl.value && go(dateEl.value));
+  const q = qs("date");
+  go(q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : todayIn(tz));
+</script>

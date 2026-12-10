@@ -1,0 +1,143 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Live" current="live">
+  <div class="page-head">
+    <h1>Live</h1>
+    <span class="muted small" id="updated"></span>
+    <span class="muted small spacer">Read every 5 minutes on its own.</span>
+    <button id="poll">Read now</button>
+  </div>
+  <div class="banner" id="banner" hidden></div>
+  <div class="live-grid">
+    <div class="full" id="hero"><div class="card"><p class="muted" style="margin: 0">Loading…</p></div></div>
+    <div class="col">
+      <div class="card">
+        <div class="card-head"><h2>Temperatures</h2></div>
+        <div class="temps" id="temps"></div>
+      </div>
+    </div>
+    <div class="col side">
+      <div class="card">
+        <div class="card-head"><h2>Today</h2><a href="/day">Day chart</a></div>
+        <div id="today"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Settings</h2><span class="when">read only</span></div>
+        <div class="stats" id="settings"></div>
+      </div>
+    </div>
+    <div class="full device" id="device"></div>
+  </div>
+</Base>
+
+<script>
+  import { api, AUTH_NOTE, deg, kwh, MODE_LABEL, money, nw, POWERFUL_LABEL, QUIET_LABEL, SPECIAL_LABEL, splitBar, stat, STATE_LABEL, timeAgo, total, val, type AppConfig, type Latest, type State } from "../lib/api";
+
+  const ICON: Record<State, string> = {
+    heating: `<path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-9.5z" fill="currentColor"/>`,
+    water: `<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" fill="currentColor"/>`,
+    cooling: `<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10"/>`,
+    defrost: `<path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M9 4l3 3 3-3M9 20l3-3 3 3"/>`,
+    idle: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>`,
+    off: `<path d="M12 3v9M6.3 6.300a8 8 0 1 0 11.4 0"/>`,
+    fault: `<path d="M12 3.500L22 20H2zM12 10v4.500M12 17.200v.3"/>`,
+  };
+  const NOTE: Record<State, string> = {
+    heating: "Heating the house",
+    water: "Heating the hot water tank",
+    cooling: "Cooling the house",
+    defrost: "Melting ice off the outdoor unit",
+    idle: "On, nothing to do right now",
+    off: "Heating and hot water are switched off",
+    fault: "The unit reports a fault",
+  };
+  const icon = (k: State) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+
+  const cfg = await api<AppConfig>("/api/config");
+  const $ = (id: string) => document.getElementById(id)!;
+  // A status older than this is no longer what the unit is doing.
+  const STALE_S = 20 * 60;
+
+  function temp(label: string, now: number | null, set: number | null, on: boolean, note = ""): string {
+    return `<div class="temp"${on ? "" : " data-off"}><div class="label">${label}</div><div class="value">${deg(now)}</div>` +
+      `<div class="sub">${on ? (set == null ? "on" : `set to ${deg(set)}`) : "off"}${note ? ` · ${note}` : ""}</div></div>`;
+  }
+
+  async function load() {
+    const d = await api<Latest>("/api/latest");
+    const banner = $("banner");
+    banner.hidden = !d.auth;
+    banner.textContent = AUTH_NOTE[d.auth] ?? "";
+    const s = d.sample;
+    if (!s || !d.state) {
+      $("hero").innerHTML = `<div class="card"><p class="muted" style="margin: 0">${d.auth ? "No reading yet." : "No reading yet. The first one arrives within 5 minutes of the login."}</p></div>`;
+      return;
+    }
+    const stale = d.now - s.ts > STALE_S;
+    $("updated").textContent = `Unit read ${timeAgo(s.ts, d.now)}${s.direct ? "" : " (the cloud's copy, the unit did not answer)"}`;
+    $("updated").className = `small ${stale ? "status-warn" : "muted"}`;
+    const faults = (d.status?.faultStatus ?? []).map((f: any) => [f.errorCode, f.errorMessage].filter(Boolean).join(" ")).join(", ");
+    $("hero").innerHTML =
+      `<div class="hero${stale ? " stale" : ""}" data-state="${d.state}"><div class="hero-state"><div class="state-icon">${icon(d.state)}</div>` +
+      `<div><div class="state-name">${STATE_LABEL[d.state]}</div><div class="state-note">${d.state === "fault" && faults ? faults : NOTE[d.state]}</div></div></div>` +
+      `<div class="figure"><div class="value">${deg(s.outdoor)}</div><div class="sub">outdoors</div></div></div>`;
+
+    // With a setpoint range of a few degrees around zero the "setpoint" is a
+    // shift of the heating curve, and the reading is the water, not the room.
+    const zones = cfg.zones.length ? cfg.zones : [{ id: 1, name: "Zone 1", sensor: null, min: null, max: null }];
+    $("temps").innerHTML =
+      zones.map((z) => {
+        const now = z.id === 2 ? s.zone2_now : s.zone1_now;
+        const set = z.id === 2 ? s.zone2_set : s.zone1_set;
+        const on = (z.id === 2 ? s.zone2_on : s.zone1_on) === 1;
+        const shift = z.min != null && z.max != null && z.min < 0 && z.max <= 10;
+        return `<div class="temp"${on ? "" : " data-off"}><div class="label">${z.name}</div><div class="value">${deg(now)}</div>` +
+          `<div class="sub">${on ? (set == null ? "on" : shift ? `curve shifted by ${set > 0 ? "+" : ""}${set}°` : `set to ${deg(set)}`) : "off"}</div></div>`;
+      }).join("") + (cfg.tank ? temp("Hot water", s.tank_now, s.tank_set, s.tank_on === 1) : "");
+
+    const t = d.today;
+    const currency = cfg.tariff?.currency;
+    $("today").innerHTML = t
+      ? `<div class="stats">${stat("Energy", val(kwh(total(t)), "kWh"))}${stat("Heating", val(kwh(t.heat_kwh), "kWh"))}${cfg.tank ? stat("Hot water", val(kwh(t.tank_kwh), "kWh")) : ""}` +
+        `${t.cool_kwh > 0 ? stat("Cooling", val(kwh(t.cool_kwh), "kWh")) : ""}${stat("Outdoors", deg(t.outdoor, 1), "mean so far")}` +
+        `${t.cost && currency ? stat("At grid prices", money(t.cost.total, currency)) : ""}</div><div class="session-split">${splitBar(t, "lg")}</div>` +
+        `<p class="hint" style="min-height: 0">${nw("Energy is the unit's own estimate,")} ${nw("not a meter reading.")}</p>`
+      : `<p class="empty">No energy reported for today yet.</p>`;
+
+    $("settings").innerHTML = [
+      stat("Mode", MODE_LABEL[s.mode ?? -1] ?? String(s.mode ?? "–")),
+      stat("Quiet", QUIET_LABEL[s.quiet ?? 0] ?? String(s.quiet)),
+      stat("Powerful", POWERFUL_LABEL[s.powerful ?? 0] ?? String(s.powerful)),
+      stat("Preset", SPECIAL_LABEL[s.special ?? 0] ?? String(s.special)),
+    ].join("");
+
+    const st = d.status ?? {};
+    const facts: [string, string][] = [
+      ["Adapter", cfg.adapter ?? "–"],
+      ["Pump", s.pump_duty == null ? "–" : String(s.pump_duty)],
+      ["Direction", ({ 0: "idle", 1: "zones", 2: "tank" } as Record<number, string>)[s.direction ?? -1] ?? String(s.direction ?? "–")],
+      ...(st.waterPressure != null ? [["Water pressure", String(st.waterPressure)] as [string, string]] : []),
+      ...(st.forceDHW ? [["Forced hot water", "on"] as [string, string]] : []),
+      ...(st.forceHeater ? [["Backup heater", "forced"] as [string, string]] : []),
+      ...(st.holidayTimer ? [["Holiday timer", "on"] as [string, string]] : []),
+    ];
+    $("device").innerHTML = facts.map(([k, v]) => `<div><span class="label">${k}</span>${v}</div>`).join("");
+  }
+
+  const pollBtn = $("poll") as HTMLButtonElement;
+  pollBtn.addEventListener("click", async () => {
+    pollBtn.disabled = true;
+    try {
+      const r = await api<{ error?: string; skipped?: string }>("/api/poll", { method: "POST" });
+      if (r.error || r.skipped) alert(r.error ?? r.skipped);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    }
+    pollBtn.disabled = false;
+    load();
+  });
+
+  load();
+  setInterval(load, 60_000);
+</script>

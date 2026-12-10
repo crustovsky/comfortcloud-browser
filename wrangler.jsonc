@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "comfortcloud-browser",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-10-21",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  // One status read every 5 minutes, today's energy once an hour. Panasonic
+  // documents no limits, so this stays well under what other clients use.
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "comfortcloud-browser",
+      "database_id": "comfortcloud-browser"
+    }
+  ],
+  "vars": {
+    "ALLOW_PUBLIC": "false",
+    "SITE_TITLE": "",
+    // Name of the unit in the Panasonic app. Empty: the first heat pump of the account.
+    "DEVICE_NAME": "",
+    // App versions to announce, in order of preference. Panasonic refuses ones
+    // it has retired; the Worker then tries the next and remembers what worked.
+    "APP_VERSIONS": "5.1.0,4.4.0",
+    "TIMEZONE": "Europe/Warsaw",
+    "OFFPEAK_HOURS": "22-6,13-15",
+    "OFFPEAK_WEEKDAYS": "",
+    "OFFPEAK_DATES": "",
+    // Prices as JSON text, see the README. Empty: no cost is shown anywhere.
+    "TARIFF": ""
+  },
+  // No secrets. The Panasonic refresh token lives in D1, put there by `npm run login`.
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  // Simulates a signed-in Cloudflare Access user for `wrangler dev`.
+  "access": {
+    "dev": {
+      "aud": "local-dev",
+      "identity": {
+        "email": "dev@example.com"
+      }
+    }
+  }
+}

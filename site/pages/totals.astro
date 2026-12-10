@@ -1,0 +1,91 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Totals" current="totals">
+  <div class="page-head">
+    <h1>Monthly totals</h1>
+  </div>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Energy per month</h2>
+  <div class="card">
+    <div class="legend">
+      <span style="--c: var(--heat)">Heating</span>
+      <span style="--c: var(--tank)">Hot water</span>
+      <span style="--c: var(--cool)">Cooling</span>
+    </div>
+    <div id="energy"></div>
+  </div>
+
+  <h2>Last 30 days</h2>
+  <div class="card">
+    <div id="days"></div>
+  </div>
+
+  <h2>Table</h2>
+  <div class="card table-wrap">
+    <table class="data" id="table"></table>
+  </div>
+  <details class="help">
+    <summary>How to read this table</summary>
+    <dl>
+      <dt>kWh</dt><dd>Electricity the heat pump used, as the unit itself estimates it. It is not a meter reading.</dd>
+      <dt>Off-peak</dt><dd>The part used in the cheap hours of the tariff.</dd>
+      <dt>Outdoors</dt><dd>Mean outdoor temperature of the days with readings, measured by the unit.</dd>
+      <dt data-cost>At grid prices</dt><dd data-cost>What the energy would have cost if every kWh had come from the grid at that hour's price. With solar panels or a battery the house paid less.</dd>
+    </dl>
+  </details>
+</Base>
+
+<script>
+  import { api, deg, kwh, money, num, nw, splitBar, sw, tile, total, type AppConfig, type Daily, type Monthly } from "../lib/api";
+  import { barChart } from "../lib/bars";
+
+  const cfg = await api<AppConfig>("/api/config");
+  const currency = cfg.tariff?.currency;
+  if (!currency) for (const el of document.querySelectorAll("[data-cost]")) el.remove();
+
+  const short = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
+  const long = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
+  const stacks = <T extends { heat_kwh: number; tank_kwh: number; cool_kwh: number }>(rows: T[]) => [
+    { name: "Heating", color: "var(--heat)", values: rows.map((m) => m.heat_kwh) },
+    { name: "Hot water", color: "var(--tank)", values: rows.map((m) => m.tank_kwh) },
+    { name: "Cooling", color: "var(--cool)", values: rows.map((m) => m.cool_kwh) },
+  ];
+
+  const [{ rows: months }, { rows: days }] = await Promise.all([api<{ rows: Monthly[] }>("/api/monthly"), api<{ rows: Daily[] }>("/api/daily")]);
+  barChart(document.getElementById("energy")!, { labels: months.map((m) => m.month), tick: short, unit: "kWh", stacked: true, series: stacks(months) });
+  barChart(document.getElementById("days")!, { labels: days.map((d) => d.day), unit: "kWh", stacked: true, series: stacks(days) });
+
+  const sum = (f: (m: Monthly) => number) => months.reduce((s, m) => s + f(m), 0);
+  const all = { heat_kwh: sum((m) => m.heat_kwh), tank_kwh: sum((m) => m.tank_kwh), cool_kwh: sum((m) => m.cool_kwh), peak_kwh: sum((m) => m.peak_kwh), offpeak_kwh: sum((m) => m.offpeak_kwh) };
+  const energy = total(all);
+  const nDays = sum((m) => m.days);
+  const priced = months.filter((m) => m.cost);
+  const cost = priced.reduce((s, m) => s + m.cost!.total, 0);
+  const pct = (v: number) => `${energy > 0 ? Math.round((100 * v) / energy) : 0}% of the energy`;
+  document.getElementById("tiles")!.innerHTML = [
+    tile("Energy", kwh(energy), "kWh", `${nw(`${nDays} day${nDays === 1 ? "" : "s"},`)} ${nw(`${kwh(energy / (nDays || 1))} kWh a day`)}`),
+    tile("Heating", kwh(all.heat_kwh), "kWh", pct(all.heat_kwh), "heat"),
+    ...(cfg.tank ? [tile("Hot water", kwh(all.tank_kwh), "kWh", pct(all.tank_kwh), "tank")] : []),
+    ...(all.cool_kwh > 0 ? [tile("Cooling", kwh(all.cool_kwh), "kWh", pct(all.cool_kwh), "cool")] : []),
+    tile("Off-peak hours", kwh(all.offpeak_kwh), "kWh", pct(all.offpeak_kwh), "offpeak"),
+    ...(currency && priced.length ? [tile("At grid prices", money(cost, currency), "", nw("if all of it came from the grid"))] : []),
+  ].join("");
+
+  const cols: [string, (m: Monthly) => string][] = [
+    ["Days", (m) => String(m.days)],
+    ["kWh", (m) => kwh(total(m))],
+    [`${sw("heat")}Heating`, (m) => kwh(m.heat_kwh)],
+    [`${sw("tank")}Hot water`, (m) => kwh(m.tank_kwh)],
+    ...(all.cool_kwh > 0 ? [[`${sw("cool")}Cooling`, (m: Monthly) => kwh(m.cool_kwh)] as [string, (m: Monthly) => string]] : []),
+    [`${sw("offpeak")}Off-peak`, (m) => kwh(m.offpeak_kwh)],
+    ["kWh a day", (m) => kwh(total(m) / (m.days || 1))],
+    ["Outdoors", (m) => deg(m.outdoor, 1)],
+    ...(currency ? [["At grid prices", (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
+  ];
+  document.getElementById("table")!.innerHTML = !months.length
+    ? `<tbody><tr><td class="muted">No energy recorded yet.</td></tr></tbody>`
+    : `<thead><tr><th>Month</th><th class="l">Split</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${[...months].reverse().map((m) => `<tr><td><a href="/day?date=${m.month}-01">${long(m.month)}</a></td><td class="l">${splitBar(m)}</td>${cols.map(([h, f]) => (h === "kWh" ? `<td class="strong">${f(m)}</td>` : num(f(m)))).join("")}</tr>`).join("")}</tbody>`;
+</script>
