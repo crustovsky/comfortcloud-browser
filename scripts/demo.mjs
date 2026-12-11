@@ -54,7 +54,7 @@ for (let ts = start - (start % 3600); ts <= now; ts += 3600) {
 }
 for (const [day, d] of days) {
   const r = (v) => Math.round(v * 1000) / 1000;
-  sql.push(`INSERT INTO daily (day, heat_kwh, cool_kwh, tank_kwh, peak_kwh, offpeak_kwh, outdoor, hours) VALUES ('${day}', ${r(d.heat)}, 0, ${r(d.tank)}, ${r(d.peak)}, ${r(d.off)}, ${Math.round((d.temp / d.hours) * 10) / 10}, ${d.hours});`);
+  sql.push(`INSERT INTO daily (day, heat_kwh, cool_kwh, tank_kwh, peak_kwh, offpeak_kwh, grid_peak_kwh, grid_offpeak_kwh, outdoor, hours) VALUES ('${day}', ${r(d.heat)}, 0, ${r(d.tank)}, ${r(d.peak)}, ${r(d.off)}, ${r(d.peak)}, ${r(d.off)}, ${Math.round((d.temp / d.hours) * 10) / 10}, ${d.hours});`);
 }
 
 // Three days of status samples: heating in bursts, hot water at 3 and 13, a

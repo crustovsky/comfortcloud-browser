@@ -24,11 +24,12 @@ export interface Sample {
 
 export type State = "fault" | "off" | "defrost" | "water" | "heating" | "cooling" | "idle";
 
-// What the energy would have cost taken from the grid. Null without TARIFF.
+// What the energy cost. Null without TARIFF or before its first period.
 export interface Cost {
-  peak: number;
-  offpeak: number;
-  total: number;
+  grid_peak: number;
+  grid_offpeak: number;
+  battery: number; // what the grid energy cost that had been stored in the house battery
+  total: number; // energy straight from the panels counts as free
 }
 
 export interface Energy {
@@ -37,6 +38,11 @@ export interface Energy {
   tank_kwh: number;
   peak_kwh: number;
   offpeak_kwh: number;
+  // By source; without inverter readings all of it is grid.
+  solar_kwh: number;
+  battery_kwh: number;
+  grid_peak_kwh: number;
+  grid_offpeak_kwh: number;
   outdoor: number | null;
   cost?: Cost | null;
 }
@@ -78,6 +84,7 @@ export interface AppConfig {
   tank: { min: number | null; max: number | null } | null;
   adapter: string | null;
   cooling: boolean;
+  deye: boolean; // inverter readings split the energy by source
 }
 
 export const STATE_LABEL: Record<State, string> = { fault: "Fault", off: "Off", defrost: "Defrosting", water: "Heating water", heating: "Heating", cooling: "Cooling", idle: "Idle" };
@@ -183,6 +190,10 @@ export const SOURCES = {
   cool: ["--cool", "Cooling"],
   offpeak: ["--grid-2", "Off-peak hours"],
   peak: ["--grid", "Peak hours"],
+  solar: ["--pv", "Panels"],
+  battery: ["--battery", "House battery"],
+  gridOffpeak: ["--grid-2", "Grid off-peak"],
+  gridPeak: ["--grid", "Grid peak"],
 } as const;
 export type SourceKey = keyof typeof SOURCES;
 
@@ -225,6 +236,31 @@ export function splitBar(e: Pick<Energy, "heat_kwh" | "cool_kwh" | "tank_kwh">, 
   return `<span class="split ${size}" role="img" aria-label="${text}" title="${text}">` +
     parts.map(([k, v]) => `<i style="flex-grow:${v.toFixed(3)};--c:var(${SOURCES[k][0]})"></i>`).join("") + `</span>`;
 }
+
+type Sourced = Pick<Energy, "solar_kwh" | "battery_kwh" | "grid_peak_kwh" | "grid_offpeak_kwh">;
+const sourceParts = (e: Sourced): [SourceKey, number][] => [["solar", e.solar_kwh], ["battery", e.battery_kwh], ["gridOffpeak", e.grid_offpeak_kwh], ["gridPeak", e.grid_peak_kwh]];
+
+// Energy by where it came from as one stacked bar: panels, battery, grid.
+export function sourceBar(e: Sourced, size: "sm" | "lg" = "sm"): string {
+  const parts = sourceParts(e).filter(([, v]) => v > 0.005);
+  const sum = parts.reduce((a, [, v]) => a + v, 0);
+  const text = parts.map(([k, v]) => `${SOURCES[k][1]} ${kwh(v)} kWh (${Math.round((100 * v) / sum)}%)`).join(", ") || "No energy";
+  return `<span class="split ${size}" role="img" aria-label="${text}" title="${text}">` +
+    parts.map(([k, v]) => `<i style="flex-grow:${v.toFixed(3)};--c:var(${SOURCES[k][0]})"></i>`).join("") + `</span>`;
+}
+
+// The same parts as a legend with energy and share, for under a large bar.
+export function sourceLegend(e: Sourced): string {
+  const parts = sourceParts(e);
+  const sum = parts.reduce((a, [, v]) => a + v, 0);
+  return `<ul class="split-legend">${parts
+    .map(([k, v]) => `<li${v > 0.005 ? "" : ` class="zero"`}>${sw(k)}<span>${SOURCES[k][1]}</span><b>${val(kwh(v), "kWh")}</b><em>${sum > 0 ? Math.round((100 * v) / sum) : 0}%</em></li>`)
+    .join("")}</ul>`;
+}
+
+// The cost's name: a real one with inverter readings, otherwise as if all of
+// it had come from the grid.
+export const costLabel = (deye: boolean) => (deye ? "Cost" : "At grid prices");
 
 // A table cell with a number; zeros are set quieter so the rest stands out.
 export function num(text: string): string {

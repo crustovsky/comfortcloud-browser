@@ -22,6 +22,17 @@
       "database_id": "comfortcloud-browser"
     }
   ],
+  // deyecloud-browser over a service binding, for where the heat pump's
+  // energy came from (grid, house battery, panels). Remove this block if you
+  // do not run it; everything else works without it and every kWh then counts
+  // as taken from the grid.
+  "services": [
+    {
+      "binding": "DEYE",
+      "service": "deyecloud-browser",
+      "entrypoint": "Internal"
+    }
+  ],
   "vars": {
     "ALLOW_PUBLIC": "false",
     "SITE_TITLE": "",
@@ -35,7 +46,9 @@
     "OFFPEAK_WEEKDAYS": "",
     "OFFPEAK_DATES": "",
     // Prices as JSON text, see the README. Empty: no cost is shown anywhere.
-    "TARIFF": ""
+    "TARIFF": "",
+    // kWh that come out of the house battery per kWh put in (used with DEYE).
+    "BATTERY_EFFICIENCY": "0.9"
   },
   // No secrets. The Panasonic refresh token lives in D1, put there by `npm run login`.
   "observability": {

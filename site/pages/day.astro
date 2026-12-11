@@ -37,7 +37,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { addDays, api, cssVar, deg, kwh, money, nw, qs, setQs, tile, todayIn, total, type AppConfig, type Daily, type Hourly, type Sample } from "../lib/api";
+  import { addDays, api, costLabel, cssVar, deg, kwh, money, nw, qs, setQs, tile, todayIn, total, type AppConfig, type Daily, type Hourly, type Sample } from "../lib/api";
   import { barChart } from "../lib/bars";
   import { axisStyle, fitWidth, tzDate, uPlot, type Band } from "../lib/charts";
 
@@ -146,6 +146,7 @@ import Base from "../layouts/Base.astro";
 
     const t = d.daily;
     const currency = cfg.tariff?.currency;
+    const share = (v: number, e: Daily) => (total(e) > 0 ? `${Math.round((100 * v) / total(e))}% of the energy` : "");
     $("totals").innerHTML = t
       ? [
           tile("Energy", kwh(total(t)), "kWh", nw("the unit's own estimate")),
@@ -154,7 +155,8 @@ import Base from "../layouts/Base.astro";
           ...(t.cool_kwh > 0 ? [tile("Cooling", kwh(t.cool_kwh), "kWh", "", "cool")] : []),
           tile("Off-peak hours", kwh(t.offpeak_kwh), "kWh", total(t) > 0 ? `${Math.round((100 * t.offpeak_kwh) / total(t))}% of the energy` : "", "offpeak"),
           tile("Outdoors", deg(t.outdoor, 1), "", "mean of the day"),
-          ...(t.cost && currency ? [tile("At grid prices", money(t.cost.total, currency), "", nw("if all of it came from the grid"))] : []),
+          ...(cfg.deye ? [tile("From the grid", kwh(t.grid_peak_kwh + t.grid_offpeak_kwh), "kWh", share(t.grid_peak_kwh + t.grid_offpeak_kwh, t), "gridPeak"), tile("From the battery", kwh(t.battery_kwh), "kWh", share(t.battery_kwh, t), "battery"), tile("From the panels", kwh(t.solar_kwh), "kWh", share(t.solar_kwh, t), "solar")] : []),
+          ...(t.cost && currency ? [tile(costLabel(cfg.deye), money(t.cost.total, currency), "", cfg.deye ? nw("grid and battery energy") : nw("if all of it came from the grid"))] : []),
         ].join("")
       : "";
   }

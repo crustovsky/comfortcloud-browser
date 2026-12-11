@@ -53,10 +53,13 @@ Then turn Access on: **Workers & Pages → comfortcloud-browser → Access → P
 | `OFFPEAK_WEEKDAYS` | (empty)         | Days that are off-peak all day, e.g. `sat,sun`. |
 | `OFFPEAK_DATES`    | (empty)         | Dates that are off-peak all day, `YYYY-MM-DD` separated by commas. |
 | `TARIFF`           | (empty)         | Prices as JSON, the same block as in [goe-browser](https://github.com/crustovsky/goe-browser#prices-and-cost) and deyecloud-browser. Empty shows no cost anywhere. |
+| `BATTERY_EFFICIENCY` | `0.9`         | With the `DEYE` binding: kWh that come out of the house battery per kWh put in. |
 
 There are no secrets to set. After changing `OFFPEAK_HOURS`, `OFFPEAK_WEEKDAYS`, `OFFPEAK_DATES` or `TIMEZONE`, recompute the stored days with `POST /api/rollup?from=2026-01-01&to=2026-12-31`.
 
-**Cost** is the energy of each hour at that hour's price, as if all of it came from the grid. A house with solar panels or a battery paid less; the heat pump cannot know. `fixed_per_month` and `export` in `TARIFF` are ignored.
+**Cost** without an inverter is the energy of each hour at that hour's price, as if all of it came from the grid.
+
+**Where the energy came from**: with a deployed [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) in the same account (the `DEYE` service binding in `wrangler.jsonc`; remove the block if you do not run it), each hour's energy is split into grid, house battery and panels. The unit reports energy per hour, not its power, so it gets the same mix as the whole house had in that hour: of each 5 minute reading's load, the grid's part first, then the battery's, the rest from the panels. Cost is then the grid part at that hour's price plus what the grid energy cost that had been stored in the battery (the grid's share of what the battery charged in the 24 hours before, divided by `BATTERY_EFFICIENCY`, the rule goe-browser uses); energy from the panels counts as free. With a car charger on the same house, goe-browser gives the car the grid's part first, so in an hour with both the two can claim a little of the same grid energy.
 
 ### Checking what your unit reports
 

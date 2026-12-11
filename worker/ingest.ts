@@ -7,7 +7,7 @@ import type { Config } from "./config";
 import { deleteMeta, getMeta, getMetaJson, setMeta } from "./meta";
 import { changeBody } from "./control";
 import { CODE, LoginNeededError, PanasonicError, clientId, consumption, deviceStatus, devices, pickVersion, refresh, setDevice, type DeviceStatus, type Session } from "./panasonic";
-import { rollupDay, toHourly, toSample, type Hourly, type Sample } from "./rollup";
+import { batteryOrigin, NO_SPLIT, rollupDay, splitHour, toHourly, toSample, type DeyeReading, type Hourly, type Sample } from "./rollup";
 import { addDays, dayStart, localDay, localParts } from "./time";
 
 const LOCK_S = 120;
@@ -142,12 +142,10 @@ export async function rollupRange(db: D1Database, cfg: Config, from: string, to:
     }
     const starts = hourStarts(day, cfg.tz);
     const d = rollupDay(day, results, cfg, (h) => starts.get(h) ?? dayStart(day, cfg.tz));
+    const cols = Object.keys(d) as (keyof typeof d)[];
     await db
-      .prepare(
-        "INSERT INTO daily (day, heat_kwh, cool_kwh, tank_kwh, peak_kwh, offpeak_kwh, outdoor, hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT(day) DO UPDATE SET heat_kwh = excluded.heat_kwh, cool_kwh = excluded.cool_kwh, tank_kwh = excluded.tank_kwh, peak_kwh = excluded.peak_kwh, offpeak_kwh = excluded.offpeak_kwh, outdoor = excluded.outdoor, hours = excluded.hours",
-      )
-      .bind(d.day, d.heat_kwh, d.cool_kwh, d.tank_kwh, d.peak_kwh, d.offpeak_kwh, d.outdoor, d.hours)
+      .prepare(`INSERT INTO daily (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ON CONFLICT(day) DO UPDATE SET ${cols.filter((c) => c !== "day").map((c) => `${c} = excluded.${c}`).join(", ")}`)
+      .bind(...cols.map((c) => d[c]))
       .run();
     days.push(day);
   }
@@ -162,16 +160,48 @@ async function storeSample(db: D1Database, s: Sample): Promise<void> {
     .run();
 }
 
+// Inverter readings of the local days from..to, over the service binding to
+// deyecloud-browser, one call per day. No binding or a failed call means no
+// split of the energy, not a failed poll.
+async function deyeReadings(env: Env, from: string, to: string): Promise<DeyeReading[]> {
+  const deye = (env as { DEYE?: Fetcher }).DEYE;
+  if (!deye) return [];
+  const out: DeyeReading[] = [];
+  try {
+    for (let day = from; day <= to; day = addDays(day, 1)) {
+      const res = await deye.fetch(`https://deye/api/day?date=${day}`);
+      if (!res.ok) throw new Error(`deye /api/day ${res.status}`);
+      out.push(...((await res.json()) as { rows: DeyeReading[] }).rows);
+    }
+  } catch (e) {
+    console.error(JSON.stringify({ message: "deye readings failed", error: String(e) }));
+    return [];
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
 // The hours of one day, written over what is there: the running hour grows
-// until it is over.
-async function fetchDay(db: D1Database, cfg: Config, s: Session, guid: string, day: string): Promise<number> {
+// until it is over. Each hour is split by where the house's energy came from
+// in it; the day before is read too, for what was in the battery.
+async function fetchDay(env: Env, cfg: Config, s: Session, guid: string, day: string): Promise<number> {
+  const db = env.DB;
   await countCall(db);
   const { buckets } = await consumption(s, guid, 0, day, utcOffset(dayStart(day, cfg.tz) + 12 * 3600, cfg.tz));
   const rows = toHourly(buckets).filter((r) => r.hour.startsWith(day));
-  const stmt = db.prepare(
-    "INSERT INTO hourly (hour, heat_kwh, cool_kwh, tank_kwh, outdoor) VALUES (?, ?, ?, ?, ?) ON CONFLICT(hour) DO UPDATE SET heat_kwh = excluded.heat_kwh, cool_kwh = excluded.cool_kwh, tank_kwh = excluded.tank_kwh, outdoor = excluded.outdoor",
-  );
-  if (rows.length) await db.batch(rows.map((r) => stmt.bind(r.hour, r.heat_kwh, r.cool_kwh, r.tank_kwh, r.outdoor)));
+  const deye = rows.length ? await deyeReadings(env, addDays(day, -1), day) : [];
+  const origin = batteryOrigin(deye, cfg);
+  const starts = hourStarts(day, cfg.tz);
+  const cols = ["hour", "heat_kwh", "cool_kwh", "tank_kwh", "outdoor", ...Object.keys(NO_SPLIT)] as (keyof Hourly)[];
+  const stmt = db.prepare(`INSERT INTO hourly (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ON CONFLICT(hour) DO UPDATE SET ${cols.slice(1).map((c) => `${c} = excluded.${c}`).join(", ")}`);
+  if (rows.length) {
+    await db.batch(
+      rows.map((r) => {
+        const start = starts.get(r.hour);
+        const row = { ...r, ...(start == null ? null : splitHour(r.heat_kwh + r.cool_kwh + r.tank_kwh, start, deye, origin)) };
+        return stmt.bind(...cols.map((c) => row[c]));
+      }),
+    );
+  }
   await rollupRange(db, cfg, day, day);
   return rows.length;
 }
@@ -279,9 +309,9 @@ export async function runPoll(env: Env, cfg: Config, reason: string): Promise<Po
       const today = localDay(now, cfg.tz);
       const hour = `${today} ${String(localParts(now, cfg.tz).hour).padStart(2, "0")}`;
       if (reason !== "cron" || (await getMeta(db, "energy_hour")) !== hour) {
-        result.hours = await fetchDay(db, cfg, s, guid, today);
+        result.hours = await fetchDay(env, cfg, s, guid, today);
         if ((await getMeta(db, "energy_day")) !== today) {
-          result.hours += await fetchDay(db, cfg, s, guid, addDays(today, -1));
+          result.hours += await fetchDay(env, cfg, s, guid, addDays(today, -1));
           await setMeta(db, "energy_day", today);
         }
         await setMeta(db, "energy_hour", hour);

@@ -16,6 +16,7 @@ export interface Config {
   tariff: Tariff | null;
   deviceName: string; // the unit's name in the Panasonic app; empty = the first heat pump
   appVersions: string[]; // x-app-version candidates, in order of preference
+  batteryEfficiency: number; // kWh out of the house battery per kWh put in, 0 to 1
   allowPublic: boolean;
 }
 
@@ -70,6 +71,7 @@ export function loadConfig(env: Env): Config {
     tariff: parseTariff(env.TARIFF),
     deviceName: String(env.DEVICE_NAME ?? "").trim(),
     appVersions: words(String(env.APP_VERSIONS || "5.1.0,4.4.0")),
+    batteryEfficiency: Math.min(1, Number(env.BATTERY_EFFICIENCY) > 0 ? Number(env.BATTERY_EFFICIENCY) : 0.9),
     allowPublic: String(env.ALLOW_PUBLIC) === "true",
   };
 }

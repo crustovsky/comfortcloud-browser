@@ -32,18 +32,21 @@ import Base from "../layouts/Base.astro";
       <dt>kWh</dt><dd>Electricity the heat pump used, as the unit itself estimates it. It is not a meter reading.</dd>
       <dt>Off-peak</dt><dd>The part used in the cheap hours of the tariff.</dd>
       <dt>Outdoors</dt><dd>Mean outdoor temperature of the days with readings, measured by the unit.</dd>
-      <dt data-cost>At grid prices</dt><dd data-cost>What the energy would have cost if every kWh had come from the grid at that hour's price. With solar panels or a battery the house paid less.</dd>
+      <dt data-deye>Grid, Battery, Panels</dt><dd data-deye>Where the energy came from. The unit reports energy per hour, not its power, so each hour gets the same mix as the whole house had in it, by the inverter's readings.</dd>
+      <dt data-cost data-deye>Cost</dt><dd data-cost data-deye>Grid energy at that hour's price, plus what the grid energy cost that had been stored in the house battery. Energy from the panels counts as free.</dd>
+      <dt data-cost data-nodeye>At grid prices</dt><dd data-cost data-nodeye>What the energy would have cost if every kWh had come from the grid at that hour's price. With solar panels or a battery the house paid less.</dd>
     </dl>
   </details>
 </Base>
 
 <script>
-  import { api, deg, kwh, money, num, nw, splitBar, sw, tile, total, type AppConfig, type Daily, type Monthly } from "../lib/api";
+  import { api, costLabel, deg, kwh, money, num, nw, splitBar, sw, tile, total, type AppConfig, type Daily, type Monthly } from "../lib/api";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
   const currency = cfg.tariff?.currency;
   if (!currency) for (const el of document.querySelectorAll("[data-cost]")) el.remove();
+  for (const el of document.querySelectorAll(cfg.deye ? "[data-nodeye]" : "[data-deye]")) el.remove();
 
   const short = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
   const long = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
@@ -59,6 +62,7 @@ import Base from "../layouts/Base.astro";
 
   const sum = (f: (m: Monthly) => number) => months.reduce((s, m) => s + f(m), 0);
   const all = { heat_kwh: sum((m) => m.heat_kwh), tank_kwh: sum((m) => m.tank_kwh), cool_kwh: sum((m) => m.cool_kwh), peak_kwh: sum((m) => m.peak_kwh), offpeak_kwh: sum((m) => m.offpeak_kwh) };
+  const grid = (m: { grid_peak_kwh: number; grid_offpeak_kwh: number }) => m.grid_peak_kwh + m.grid_offpeak_kwh;
   const energy = total(all);
   const nDays = sum((m) => m.days);
   const priced = months.filter((m) => m.cost);
@@ -70,7 +74,8 @@ import Base from "../layouts/Base.astro";
     ...(cfg.tank ? [tile("Hot water", kwh(all.tank_kwh), "kWh", pct(all.tank_kwh), "tank")] : []),
     ...(all.cool_kwh > 0 ? [tile("Cooling", kwh(all.cool_kwh), "kWh", pct(all.cool_kwh), "cool")] : []),
     tile("Off-peak hours", kwh(all.offpeak_kwh), "kWh", pct(all.offpeak_kwh), "offpeak"),
-    ...(currency && priced.length ? [tile("At grid prices", money(cost, currency), "", nw("if all of it came from the grid"))] : []),
+    ...(cfg.deye ? [tile("From the grid", kwh(sum(grid)), "kWh", pct(sum(grid)), "gridPeak"), tile("From the battery", kwh(sum((m) => m.battery_kwh)), "kWh", pct(sum((m) => m.battery_kwh)), "battery"), tile("From the panels", kwh(sum((m) => m.solar_kwh)), "kWh", pct(sum((m) => m.solar_kwh)), "solar")] : []),
+    ...(currency && priced.length ? [tile(costLabel(cfg.deye), money(cost, currency), "", cfg.deye ? nw("grid and battery energy") : nw("if all of it came from the grid"))] : []),
   ].join("");
 
   const cols: [string, (m: Monthly) => string][] = [
@@ -82,7 +87,8 @@ import Base from "../layouts/Base.astro";
     [`${sw("offpeak")}Off-peak`, (m) => kwh(m.offpeak_kwh)],
     ["kWh a day", (m) => kwh(total(m) / (m.days || 1))],
     ["Outdoors", (m) => deg(m.outdoor, 1)],
-    ...(currency ? [["At grid prices", (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
+    ...(cfg.deye ? ([[`${sw("gridPeak")}Grid`, (m) => kwh(grid(m))], [`${sw("battery")}Battery`, (m) => kwh(m.battery_kwh)], [`${sw("solar")}Panels`, (m) => kwh(m.solar_kwh)]] as [string, (m: Monthly) => string][]) : []),
+    ...(currency ? [[costLabel(cfg.deye), (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
   ];
   document.getElementById("table")!.innerHTML = !months.length
     ? `<tbody><tr><td class="muted">No energy recorded yet.</td></tr></tbody>`

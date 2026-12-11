@@ -11,14 +11,11 @@ import { addDays, dayEnd, dayStart, isDay, localDay, zoneFor, type Zone } from "
 const MANUAL_MIN_GAP_S = 60;
 const MAX_RANGE_DAYS = 400;
 
-interface Monthly {
+const SUMMED = ["heat_kwh", "cool_kwh", "tank_kwh", "peak_kwh", "offpeak_kwh", "solar_kwh", "battery_kwh", "grid_peak_kwh", "grid_offpeak_kwh"] as const;
+
+interface Monthly extends Record<(typeof SUMMED)[number], number> {
   month: string; // YYYY-MM
   days: number;
-  heat_kwh: number;
-  cool_kwh: number;
-  tank_kwh: number;
-  peak_kwh: number;
-  offpeak_kwh: number;
   outdoor: number | null;
   cost: Cost | null;
 }
@@ -51,6 +48,8 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
       tank: latest?.status.tankStatus ? { min: latest.status.tankStatus.heatMin ?? null, max: latest.status.tankStatus.heatMax ?? null } : null,
       adapter: latest?.status.serviceType ?? null,
       cooling: !!latest?.status.coolMode,
+      // With inverter readings the energy is split by where it came from.
+      deye: Boolean((env as { DEYE?: unknown }).DEYE),
     });
   }
 
@@ -112,9 +111,9 @@ export async function handleApi(request: Request, env: Env, cfg: Config): Promis
     const months = new Map<string, Monthly & { temp: number; temps: number }>();
     for (const d of results) {
       const key = d.day.slice(0, 7);
-      const m = months.get(key) ?? { month: key, days: 0, heat_kwh: 0, cool_kwh: 0, tank_kwh: 0, peak_kwh: 0, offpeak_kwh: 0, outdoor: null, cost: null, temp: 0, temps: 0 };
+      const m = months.get(key) ?? { month: key, days: 0, heat_kwh: 0, cool_kwh: 0, tank_kwh: 0, peak_kwh: 0, offpeak_kwh: 0, solar_kwh: 0, battery_kwh: 0, grid_peak_kwh: 0, grid_offpeak_kwh: 0, outdoor: null, cost: null, temp: 0, temps: 0 };
       m.days++;
-      for (const k of ["heat_kwh", "cool_kwh", "tank_kwh", "peak_kwh", "offpeak_kwh"] as const) m[k] = Math.round((m[k] + d[k]) * 1000) / 1000;
+      for (const k of SUMMED) m[k] = Math.round((m[k] + d[k]) * 1000) / 1000;
       if (d.outdoor != null) {
         m.temp += d.outdoor;
         m.temps++;
