@@ -3,11 +3,12 @@ import Base from "../layouts/Base.astro";
 ---
 <Base title="Totals" current="totals">
   <div class="page-head">
-    <h1>Monthly totals</h1>
+    <h1 id="title">Monthly totals</h1>
+    <a class="small" id="back" href="/totals" hidden>All months</a>
   </div>
   <div class="tiles" id="tiles"></div>
 
-  <h2>Energy per month</h2>
+  <h2 id="energy-title">Energy per month</h2>
   <div class="card">
     <div class="legend">
       <span style="--c: var(--heat)">Heating</span>
@@ -17,9 +18,11 @@ import Base from "../layouts/Base.astro";
     <div id="energy"></div>
   </div>
 
-  <h2>Last 30 days</h2>
-  <div class="card">
-    <div id="days"></div>
+  <div id="recent">
+    <h2>Last 30 days</h2>
+    <div class="card">
+      <div id="days"></div>
+    </div>
   </div>
 
   <h2>Table</h2>
@@ -40,7 +43,7 @@ import Base from "../layouts/Base.astro";
 </Base>
 
 <script>
-  import { api, costLabel, deg, kwh, money, num, nw, splitBar, sw, tile, total, type AppConfig, type Daily, type Monthly } from "../lib/api";
+  import { api, costLabel, deg, kwh, money, num, nw, qs, splitBar, sw, tile, total, type AppConfig, type Daily, type Energy, type Monthly } from "../lib/api";
   import { barChart } from "../lib/bars";
 
   const cfg = await api<AppConfig>("/api/config");
@@ -56,42 +59,61 @@ import Base from "../layouts/Base.astro";
     { name: "Cooling", color: "var(--cool)", values: rows.map((m) => m.cool_kwh) },
   ];
 
-  const [{ rows: months }, { rows: days }] = await Promise.all([api<{ rows: Monthly[] }>("/api/monthly"), api<{ rows: Daily[] }>("/api/daily")]);
-  barChart(document.getElementById("energy")!, { labels: months.map((m) => m.month), tick: short, unit: "kWh", stacked: true, series: stacks(months) });
-  barChart(document.getElementById("days")!, { labels: days.map((d) => d.day), unit: "kWh", stacked: true, series: stacks(days) });
+  // One page, two views: every month, or with ?month=YYYY-MM the days of one.
+  type Row = Energy & { key: string; name: string; href: string; days: number };
+  const month = /^\d{4}-\d{2}$/.test(qs("month") ?? "") ? qs("month")! : null;
+  let rows: Row[];
+  if (month) {
+    const [y, m] = month.split("-").map(Number);
+    const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const { rows: days } = await api<{ rows: Daily[] }>(`/api/daily?from=${month}-01&to=${to}`);
+    rows = days.map((d) => ({ ...d, key: d.day, name: d.day, href: `/day?date=${d.day}`, days: 1 }));
+    document.getElementById("title")!.textContent = long(month);
+    document.title = document.title.replace("Totals", long(month));
+    document.getElementById("energy-title")!.textContent = "Energy per day";
+    document.getElementById("back")!.hidden = false;
+    document.getElementById("recent")!.remove();
+    barChart(document.getElementById("energy")!, { labels: rows.map((r) => r.key), unit: "kWh", stacked: true, series: stacks(rows) });
+  } else {
+    const [{ rows: months }, { rows: days }] = await Promise.all([api<{ rows: Monthly[] }>("/api/monthly"), api<{ rows: Daily[] }>("/api/daily")]);
+    rows = months.map((r) => ({ ...r, key: r.month, name: long(r.month), href: `/totals?month=${r.month}` }));
+    barChart(document.getElementById("energy")!, { labels: rows.map((r) => r.key), tick: short, unit: "kWh", stacked: true, series: stacks(rows) });
+    barChart(document.getElementById("days")!, { labels: days.map((d) => d.day), unit: "kWh", stacked: true, series: stacks(days) });
+  }
 
-  const sum = (f: (m: Monthly) => number) => months.reduce((s, m) => s + f(m), 0);
-  const all = { heat_kwh: sum((m) => m.heat_kwh), tank_kwh: sum((m) => m.tank_kwh), cool_kwh: sum((m) => m.cool_kwh), peak_kwh: sum((m) => m.peak_kwh), offpeak_kwh: sum((m) => m.offpeak_kwh) };
-  const grid = (m: { grid_peak_kwh: number; grid_offpeak_kwh: number }) => m.grid_peak_kwh + m.grid_offpeak_kwh;
+  const sum = (f: (r: Row) => number) => rows.reduce((s, r) => s + f(r), 0);
+  const all = { heat_kwh: sum((r) => r.heat_kwh), tank_kwh: sum((r) => r.tank_kwh), cool_kwh: sum((r) => r.cool_kwh) };
+  const grid = (r: Row) => r.grid_peak_kwh + r.grid_offpeak_kwh;
   const energy = total(all);
-  const nDays = sum((m) => m.days);
-  const priced = months.filter((m) => m.cost);
-  const cost = priced.reduce((s, m) => s + m.cost!.total, 0);
+  const nDays = sum((r) => r.days);
+  const priced = rows.filter((r) => r.cost);
+  const cost = priced.reduce((s, r) => s + r.cost!.total, 0);
   const pct = (v: number) => `${energy > 0 ? Math.round((100 * v) / energy) : 0}% of the energy`;
   document.getElementById("tiles")!.innerHTML = [
     tile("Energy", kwh(energy), "kWh", `${nw(`${nDays} day${nDays === 1 ? "" : "s"},`)} ${nw(`${kwh(energy / (nDays || 1))} kWh a day`)}`),
     tile("Heating", kwh(all.heat_kwh), "kWh", pct(all.heat_kwh), "heat"),
     ...(cfg.tank ? [tile("Hot water", kwh(all.tank_kwh), "kWh", pct(all.tank_kwh), "tank")] : []),
     ...(all.cool_kwh > 0 ? [tile("Cooling", kwh(all.cool_kwh), "kWh", pct(all.cool_kwh), "cool")] : []),
-    tile("Off-peak hours", kwh(all.offpeak_kwh), "kWh", pct(all.offpeak_kwh), "offpeak"),
-    ...(cfg.deye ? [tile("From the grid", kwh(sum(grid)), "kWh", pct(sum(grid)), "gridPeak"), tile("From the battery", kwh(sum((m) => m.battery_kwh)), "kWh", pct(sum((m) => m.battery_kwh)), "battery"), tile("From the panels", kwh(sum((m) => m.solar_kwh)), "kWh", pct(sum((m) => m.solar_kwh)), "solar")] : []),
+    tile("Off-peak hours", kwh(sum((r) => r.offpeak_kwh)), "kWh", pct(sum((r) => r.offpeak_kwh)), "offpeak"),
+    ...(cfg.deye ? [tile("From the grid", kwh(sum(grid)), "kWh", pct(sum(grid)), "gridPeak"), tile("From the battery", kwh(sum((r) => r.battery_kwh)), "kWh", pct(sum((r) => r.battery_kwh)), "battery"), tile("From the panels", kwh(sum((r) => r.solar_kwh)), "kWh", pct(sum((r) => r.solar_kwh)), "solar")] : []),
     ...(currency && priced.length ? [tile(costLabel(cfg.deye), money(cost, currency), "", cfg.deye ? nw("grid and battery energy") : nw("if all of it came from the grid"))] : []),
   ].join("");
 
-  const cols: [string, (m: Monthly) => string][] = [
-    ["Days", (m) => String(m.days)],
-    ["kWh", (m) => kwh(total(m))],
-    [`${sw("heat")}Heating`, (m) => kwh(m.heat_kwh)],
-    [`${sw("tank")}Hot water`, (m) => kwh(m.tank_kwh)],
-    ...(all.cool_kwh > 0 ? [[`${sw("cool")}Cooling`, (m: Monthly) => kwh(m.cool_kwh)] as [string, (m: Monthly) => string]] : []),
-    [`${sw("offpeak")}Off-peak`, (m) => kwh(m.offpeak_kwh)],
-    ["kWh a day", (m) => kwh(total(m) / (m.days || 1))],
-    ["Outdoors", (m) => deg(m.outdoor, 1)],
-    ...(cfg.deye ? ([[`${sw("gridPeak")}Grid`, (m) => kwh(grid(m))], [`${sw("battery")}Battery`, (m) => kwh(m.battery_kwh)], [`${sw("solar")}Panels`, (m) => kwh(m.solar_kwh)]] as [string, (m: Monthly) => string][]) : []),
-    ...(currency ? [[costLabel(cfg.deye), (m: Monthly) => money(m.cost?.total, currency)] as [string, (m: Monthly) => string]] : []),
+  type Col = [string, (r: Row) => string];
+  const cols: Col[] = [
+    ...(month ? [] : ([["Days", (r) => String(r.days)]] as Col[])),
+    ["kWh", (r) => kwh(total(r))],
+    [`${sw("heat")}Heating`, (r) => kwh(r.heat_kwh)],
+    [`${sw("tank")}Hot water`, (r) => kwh(r.tank_kwh)],
+    ...(all.cool_kwh > 0 ? ([[`${sw("cool")}Cooling`, (r) => kwh(r.cool_kwh)]] as Col[]) : []),
+    [`${sw("offpeak")}Off-peak`, (r) => kwh(r.offpeak_kwh)],
+    ...(month ? [] : ([["kWh a day", (r) => kwh(total(r) / (r.days || 1))]] as Col[])),
+    ["Outdoors", (r) => deg(r.outdoor, 1)],
+    ...(cfg.deye ? ([[`${sw("gridPeak")}Grid`, (r) => kwh(grid(r))], [`${sw("battery")}Battery`, (r) => kwh(r.battery_kwh)], [`${sw("solar")}Panels`, (r) => kwh(r.solar_kwh)]] as Col[]) : []),
+    ...(currency ? ([[costLabel(cfg.deye), (r) => money(r.cost?.total, currency)]] as Col[]) : []),
   ];
-  document.getElementById("table")!.innerHTML = !months.length
-    ? `<tbody><tr><td class="muted">No energy recorded yet.</td></tr></tbody>`
-    : `<thead><tr><th>Month</th><th class="l">Split</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
-      `<tbody>${[...months].reverse().map((m) => `<tr><td><a href="/day?date=${m.month}-01">${long(m.month)}</a></td><td class="l">${splitBar(m)}</td>${cols.map(([h, f]) => (h === "kWh" ? `<td class="strong">${f(m)}</td>` : num(f(m)))).join("")}</tr>`).join("")}</tbody>`;
+  document.getElementById("table")!.innerHTML = !rows.length
+    ? `<tbody><tr><td class="muted">No energy recorded${month ? " in this month" : " yet"}.</td></tr></tbody>`
+    : `<thead><tr><th>${month ? "Day" : "Month"}</th><th class="l">Split</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${[...rows].reverse().map((r) => `<tr><td><a href="${r.href}">${r.name}</a></td><td class="l">${splitBar(r)}</td>${cols.map(([h, f]) => (h === "kWh" ? `<td class="strong">${f(r)}</td>` : num(f(r)))).join("")}</tr>`).join("")}</tbody>`;
 </script>

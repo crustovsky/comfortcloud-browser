@@ -16,7 +16,7 @@ It is a sibling of [deyecloud-browser](https://github.com/crustovsky/deyecloud-b
 
 - **Live**: heating, hot water, defrost, idle, off or fault; zone and tank temperatures against their setpoints; the outdoor temperature; today's energy; quiet, powerful and preset settings.
 - **Day**: the temperatures of one day with what the unit was doing behind them, and the energy of every hour.
-- **Totals**: energy per month and for the last 30 days, heating and hot water apart, the share used in off-peak hours, the mean outdoor temperature.
+- **Totals**: energy per month and for the last 30 days, heating and hot water apart, the share used in off-peak hours, the mean outdoor temperature. A month opens as its own summary, day by day.
 - **Cost**, if you enter your prices: what the energy would have cost taken from the grid at each hour's price.
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything.
 - Light and dark mode, works on a phone.

@@ -110,7 +110,9 @@ import Base from "../layouts/Base.astro";
     setQs({ date: d.day });
     ($("next") as HTMLButtonElement).disabled = d.day >= todayIn(tz);
     ($("prev") as HTMLButtonElement).disabled = d.firstDay != null && d.day <= d.firstDay;
-    $("info").textContent = d.rows.length ? `${d.rows.length} readings` : "No readings on this day.";
+    // A day before the first one recorded: say where the data starts.
+    const early = d.firstDay != null && d.day < d.firstDay;
+    $("info").innerHTML = d.rows.length ? `${d.rows.length} readings` : early ? `Nothing recorded yet on this day. <a href="/day?date=${d.firstDay}">The readings start on ${d.firstDay}</a>.` : "No readings on this day.";
 
     // A reading stands until the next one, for at most two polls.
     bands = d.rows.flatMap((r, i) => {
