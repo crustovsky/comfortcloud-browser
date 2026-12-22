@@ -42,19 +42,31 @@ for (let ts = start - (start % 3600); ts <= now; ts += 3600) {
   const tank = tankHour(hour) ? (1.2 + rnd() * 0.5) * part : 0;
   const heat = Math.max(0, (15 - t) * 0.085 * (0.8 + rnd() * 0.4) - (tank ? 0.4 : 0)) * part;
   const r = (v) => Math.round(v * 10) / 10;
-  sql.push(`INSERT OR REPLACE INTO hourly (hour, heat_kwh, cool_kwh, tank_kwh, outdoor) VALUES ('${day} ${pad(hour)}', ${r(heat)}, 0, ${r(tank)}, ${Math.round(t * 4) / 4});`);
-  const d = days.get(day) ?? { heat: 0, tank: 0, peak: 0, off: 0, temp: 0, hours: 0 };
+  // Where the hour's energy came from, as with an inverter next door: the
+  // panels around noon, the house battery in the evening, the grid otherwise.
+  const used = r(heat) + r(tank);
+  const solar = r(used * Math.max(0, Math.sin(((hour - 8) / 8) * Math.PI)) * 0.45);
+  const battery = hour >= 16 && hour < 22 ? r((used - solar) * 0.55) : 0;
+  const grid = r(used - solar - battery);
+  // Two thirds of what is in the battery was charged from the grid at night.
+  const stored = r((battery / 0.9) * 0.66);
+  sql.push(`INSERT OR REPLACE INTO hourly (hour, heat_kwh, cool_kwh, tank_kwh, outdoor, solar_kwh, battery_kwh, grid_kwh, battery_grid_peak_kwh, battery_grid_offpeak_kwh) VALUES ('${day} ${pad(hour)}', ${r(heat)}, 0, ${r(tank)}, ${Math.round(t * 4) / 4}, ${solar}, ${battery}, ${grid}, 0, ${stored});`);
+  const d = days.get(day) ?? { heat: 0, tank: 0, peak: 0, off: 0, gridPeak: 0, gridOff: 0, solar: 0, battery: 0, stored: 0, temp: 0, hours: 0 };
   d.heat += r(heat);
   d.tank += r(tank);
   const offpeak = hour >= 22 || hour < 6 || hour === 13 || hour === 14;
-  d[offpeak ? "off" : "peak"] += r(heat) + r(tank);
+  d[offpeak ? "off" : "peak"] += used;
+  d[offpeak ? "gridOff" : "gridPeak"] += grid;
+  d.solar += solar;
+  d.battery += battery;
+  d.stored += stored;
   d.temp += t;
   d.hours++;
   days.set(day, d);
 }
 for (const [day, d] of days) {
   const r = (v) => Math.round(v * 1000) / 1000;
-  sql.push(`INSERT INTO daily (day, heat_kwh, cool_kwh, tank_kwh, peak_kwh, offpeak_kwh, grid_peak_kwh, grid_offpeak_kwh, outdoor, hours) VALUES ('${day}', ${r(d.heat)}, 0, ${r(d.tank)}, ${r(d.peak)}, ${r(d.off)}, ${r(d.peak)}, ${r(d.off)}, ${Math.round((d.temp / d.hours) * 10) / 10}, ${d.hours});`);
+  sql.push(`INSERT INTO daily (day, heat_kwh, cool_kwh, tank_kwh, peak_kwh, offpeak_kwh, solar_kwh, battery_kwh, grid_peak_kwh, grid_offpeak_kwh, battery_grid_peak_kwh, battery_grid_offpeak_kwh, outdoor, hours) VALUES ('${day}', ${r(d.heat)}, 0, ${r(d.tank)}, ${r(d.peak)}, ${r(d.off)}, ${r(d.solar)}, ${r(d.battery)}, ${r(d.gridPeak)}, ${r(d.gridOff)}, 0, ${r(d.stored)}, ${Math.round((d.temp / d.hours) * 10) / 10}, ${d.hours});`);
 }
 
 // Three days of status samples: heating in bursts, hot water at 3 and 13, a

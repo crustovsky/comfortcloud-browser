@@ -4,12 +4,14 @@ A small, self-hosted history for a Panasonic Aquarea heat pump. A Cloudflare Wor
 
 It is a sibling of [deyecloud-browser](https://github.com/crustovsky/deyecloud-browser) (inverter) and [goe-browser](https://github.com/crustovsky/goe-browser) (car charger): same layout, same build, same Access gate, same D1 and cron pattern.
 
+![Live](docs/live.png)
+
 ## Read this first
 
 - **Unofficial.** Panasonic has no public API for this. The Worker talks to the cloud the way the Comfort Cloud phone app does, worked out from [aioaquarea](https://github.com/wpatrik14/aioaquarea). Panasonic can change or close this at any time, and has before.
 - **Your Panasonic password never leaves your computer.** A script you run by hand logs in once and stores a refresh token in the Worker's database. When Panasonic stops accepting that token, the pages say so and keep showing the stored readings until you log in again.
 - **Energy is the unit's own estimate**, not a meter reading.
-- **Read only.** The Worker never changes a setting of the unit.
+- **It reads, and changes only what you change.** The Worker polls the unit and never touches a setting on its own. The Live page can change a few of them (targets, mode, quiet, powerful, forced hot water); nothing else is ever written.
 - Needs the unit registered in the **Panasonic Comfort Cloud** app (network adapter CZ-TAW1 or built in).
 
 ## What you get
@@ -21,6 +23,17 @@ It is a sibling of [deyecloud-browser](https://github.com/crustovsky/deyecloud-b
 - Private by default: only visitors authenticated by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) see anything.
 - Light and dark mode, works on a phone.
 - Fits in the free tiers of Workers and D1: about 320 calls to Panasonic and 300 D1 rows a day.
+
+<details>
+<summary>More screenshots</summary>
+
+![Day](docs/day.png)
+
+![Totals](docs/totals.png)
+
+![Live, dark mode](docs/live-dark.png)
+
+</details>
 
 ## Deploy
 
@@ -111,6 +124,7 @@ worker/      Cloudflare Worker: Access gate, cron, Panasonic client, poll, rollu
 site/        Astro pages and client-side chart code (uPlot and a small SVG bar chart)
 test/        vitest unit tests
 scripts/     login.mjs, the one-time login; probe.mjs, a raw dump of what the cloud says; demo.mjs, made up data
+docs/        screenshots, taken from the demo data
 ```
 
 ## Limits
