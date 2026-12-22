@@ -11,6 +11,8 @@ import { batteryOrigin, NO_SPLIT, rollupDay, splitHour, toHourly, toSample, type
 import { addDays, dayStart, localDay, localParts } from "./time";
 
 const LOCK_S = 120;
+// How long after a change the unit is read again.
+const SETTLE_MS = 5000;
 const BACKOFF_MIN_S = 5 * 60;
 const BACKOFF_MAX_S = 60 * 60;
 // Renew the access token this long before it runs out.
@@ -271,6 +273,9 @@ export async function runSet(env: Env, cfg: Config, key: string, value: unknown)
       const guid = await device(db, cfg, s);
       await countCall(db);
       await setDevice(s, guid, change);
+      // The unit takes a few seconds to report a change: a read straight
+      // after the write has returned the old value.
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
       await readStatus(db, s, guid);
     });
     return { http: 200 };

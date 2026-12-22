@@ -62,12 +62,23 @@ import Base from "../layouts/Base.astro";
   // A reading with the target under it, changed with the two buttons. A value
   // tapped but not sent yet is shown in place of the unit's.
   const pending: Record<string, { value: number; timer: number }> = {};
+  // What was sent and the unit has not reported back yet. It can take a while,
+  // so the sent value stays on screen until a reading agrees or this runs out.
+  const AWAIT_S = 6 * 60;
+  const awaiting: Record<string, { value: string; until: number }> = {};
+  // The value to show for a setting, given what the unit last reported.
+  function settled(key: string, read: unknown): string {
+    const a = awaiting[key];
+    if (a && (String(read) === a.value || Date.now() / 1000 > a.until)) delete awaiting[key];
+    return awaiting[key]?.value ?? String(read ?? "");
+  }
   function tile(key: string, label: string, now: number | null, set: number | null, on: boolean, range: { min: number | null; max: number | null }, what: string, shift = false): string {
-    const value = pending[key]?.value ?? set;
+    const reported = settled(key, set);
+    const value = pending[key]?.value ?? (reported === "" ? null : Number(reported));
     const text = value == null ? "–" : shift ? `${value > 0 ? "+" : ""}${value}°` : `${value}°`;
     const stepper = value == null || range.min == null || range.max == null
       ? ""
-      : `<div class="stepper" data-key="${key}" data-value="${value}" data-min="${range.min}" data-max="${range.max}"${pending[key] ? " data-pending" : ""}>` +
+      : `<div class="stepper" data-key="${key}" data-value="${value}" data-min="${range.min}" data-max="${range.max}"${pending[key] || awaiting[key] ? " data-pending" : ""}>` +
         `<button data-step="-1" aria-label="Lower ${what}"${value <= range.min ? " disabled" : ""}>−</button>` +
         `<div class="target"><span class="label">${what}${on ? "" : " · off"}</span><b>${text}</b></div>` +
         `<button data-step="1" aria-label="Raise ${what}"${value >= range.max ? " disabled" : ""}>+</button></div>`;
@@ -122,8 +133,8 @@ import Base from "../layouts/Base.astro";
 
     // The buttons show what the unit is set to.
     const shown: Record<string, string> = {
-      quiet: String(s.quiet ?? 0), powerful: String(s.powerful ?? 0), force_dhw: String(d.status?.forceDHW ?? 0),
-      mode: ({ 1: "heat", 2: "cool", 3: "auto", 4: "auto" } as Record<number, string>)[s.mode ?? -1] ?? "",
+      quiet: settled("quiet", s.quiet ?? 0), powerful: settled("powerful", s.powerful ?? 0), force_dhw: settled("force_dhw", d.status?.forceDHW ?? 0),
+      mode: settled("mode", ({ 1: "heat", 2: "cool", 3: "auto", 4: "auto" } as Record<number, string>)[s.mode ?? -1] ?? ""),
     };
     for (const b of controls.querySelectorAll("button")) b.setAttribute("aria-pressed", String(shown[b.dataset.key!] === b.dataset.value));
 
@@ -160,6 +171,7 @@ import Base from "../layouts/Base.astro";
     document.body.toggleAttribute("data-sending", true);
     try {
       await api("/api/set", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [key]: value }) });
+      awaiting[key] = { value: String(value), until: Date.now() / 1000 + AWAIT_S };
       setInfo.textContent = "Sent";
     } catch (err) {
       setInfo.textContent = `Failed: ${err instanceof Error ? err.message : err}`;
@@ -167,6 +179,7 @@ import Base from "../layouts/Base.astro";
     delete pending[key];
     document.body.toggleAttribute("data-sending", false);
     await load();
+    if (awaiting[key]) setInfo.textContent = "Sent, waiting for the unit to report it";
   }
 
   controls.addEventListener("click", (e) => {
