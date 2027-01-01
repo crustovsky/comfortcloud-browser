@@ -61,7 +61,8 @@ import Base from "../layouts/Base.astro";
 
   // A reading with the target under it, changed with the two buttons. A value
   // tapped but not sent yet is shown in place of the unit's.
-  const pending: Record<string, { value: number; timer: number }> = {};
+  type Pending = { value: number; timer: number };
+  const pending: Record<string, Pending> = {};
   // What was sent and the unit has not reported back yet. It can take a while,
   // so the sent value stays on screen until a reading agrees or this runs out.
   const AWAIT_S = 6 * 60;
@@ -166,7 +167,13 @@ import Base from "../layouts/Base.astro";
     ...(cfg.tank ? [row("force_dhw", "Heat water now", [[0, "Off"], [1, "On"]])] : []),
   ].join("");
 
-  async function send(key: string, value: string | number) {
+  // One change at a time: the Worker refuses a second one while the first is
+  // running, so the next waits here for its turn.
+  let queue: Promise<void> = Promise.resolve();
+  function send(key: string, value: string | number, tapped?: Pending) {
+    queue = queue.then(() => sendNow(key, value, tapped)).catch(() => {});
+  }
+  async function sendNow(key: string, value: string | number, tapped?: Pending) {
     setInfo.textContent = "Sending…";
     document.body.toggleAttribute("data-sending", true);
     try {
@@ -176,7 +183,8 @@ import Base from "../layouts/Base.astro";
     } catch (err) {
       setInfo.textContent = `Failed: ${err instanceof Error ? err.message : err}`;
     }
-    delete pending[key];
+    // Taps made while this was on its way stay on screen and go out next.
+    if (pending[key] === tapped) delete pending[key];
     document.body.toggleAttribute("data-sending", false);
     await load();
     if (awaiting[key]) setInfo.textContent = "Sent, waiting for the unit to report it";
@@ -190,8 +198,9 @@ import Base from "../layouts/Base.astro";
     send(key, key === "mode" ? b.dataset.value! : Number(b.dataset.value));
   });
 
-  // Taps on a stepper add up; the result is sent once they stop.
-  const SETTLE_MS = 1200;
+  // Taps on a stepper add up, also while an earlier change is being sent; the
+  // result is sent once they stop.
+  const SETTLE_MS = 1000;
   $("temps").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest("button");
     const box = b?.closest<HTMLElement>(".stepper");
@@ -199,8 +208,9 @@ import Base from "../layouts/Base.astro";
     const key = box.dataset.key!;
     const value = Math.min(Number(box.dataset.max), Math.max(Number(box.dataset.min), Number(box.dataset.value) + Number(b.dataset.step)));
     clearTimeout(pending[key]?.timer);
-    pending[key] = { value, timer: window.setTimeout(() => send(key, value), SETTLE_MS) };
-    setInfo.textContent = "";
+    const tapped: Pending = { value, timer: window.setTimeout(() => send(key, value, tapped), SETTLE_MS) };
+    pending[key] = tapped;
+    if (!document.body.hasAttribute("data-sending")) setInfo.textContent = "";
     temps();
   });
 

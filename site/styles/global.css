@@ -369,7 +369,7 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
 
 /* Settings, sized for fingers: the page is mostly used on a tablet. */
 .stepper { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.stepper button { flex: none; width: 52px; height: 46px; padding: 0; font-size: 22px; font-weight: 500; line-height: 1; border-radius: 10px; }
+.stepper button { flex: none; width: 52px; height: 46px; padding: 0; font-size: 22px; font-weight: 500; line-height: 1; border-radius: 10px; touch-action: manipulation; }
 .stepper .target { flex: 1; min-width: 0; display: grid; justify-items: center; gap: 1px; }
 .stepper .target b { font-size: var(--fs-lg); font-weight: 650; font-variant-numeric: tabular-nums; }
 .stepper[data-pending] .target b { color: var(--st-heat); }
@@ -396,4 +396,4 @@ table.data tr.unlogged td[colspan] { font-style: italic; white-space: normal; }
   .settings-card .settings { grid-auto-rows: auto; align-content: start; gap: 18px; }
   .settings-card .setting .seg.wide { height: 52px; }
 }
-body[data-sending] .setting button, body[data-sending] .stepper button { pointer-events: none; opacity: 0.55; }
+body[data-sending] .setting button { pointer-events: none; opacity: 0.55; }
