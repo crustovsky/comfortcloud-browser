@@ -65,12 +65,17 @@ import Base from "../layouts/Base.astro";
   const pending: Record<string, Pending> = {};
   // What was sent and the unit has not reported back yet. It can take a while,
   // so the sent value stays on screen until a reading agrees or this runs out.
+  // Kept in the browser's storage, so a page that was reloaded still knows.
   const AWAIT_S = 6 * 60;
-  const awaiting: Record<string, { value: string; until: number }> = {};
+  const awaiting: Record<string, { value: string; until: number }> = JSON.parse(localStorage.getItem("awaiting") ?? "{}");
+  const keep = () => localStorage.setItem("awaiting", JSON.stringify(awaiting));
   // The value to show for a setting, given what the unit last reported.
   function settled(key: string, read: unknown): string {
     const a = awaiting[key];
-    if (a && (String(read) === a.value || Date.now() / 1000 > a.until)) delete awaiting[key];
+    if (a && (String(read) === a.value || Date.now() / 1000 > a.until)) {
+      delete awaiting[key];
+      keep();
+    }
     return awaiting[key]?.value ?? String(read ?? "");
   }
   function tile(key: string, label: string, now: number | null, set: number | null, on: boolean, range: { min: number | null; max: number | null }, what: string, shift = false): string {
@@ -176,18 +181,31 @@ import Base from "../layouts/Base.astro";
   async function sendNow(key: string, value: string | number, tapped?: Pending) {
     setInfo.textContent = "Sending…";
     document.body.toggleAttribute("data-sending", true);
+    const before = awaiting[key];
+    awaiting[key] = { value: String(value), until: Date.now() / 1000 + AWAIT_S };
+    keep();
+    let note = "Sent";
+    let failed = false;
     try {
       await api("/api/set", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [key]: value }) });
-      awaiting[key] = { value: String(value), until: Date.now() / 1000 + AWAIT_S };
-      setInfo.textContent = "Sent";
     } catch (err) {
-      setInfo.textContent = `Failed: ${err instanceof Error ? err.message : err}`;
+      // No answer at all (the page was put aside mid-send, or the network
+      // dropped) does not mean the change was not made: the readings will tell.
+      if (err instanceof TypeError) note = "No answer";
+      else {
+        failed = true;
+        note = `Failed: ${err instanceof Error ? err.message : err}`;
+        if (before) awaiting[key] = before;
+        else delete awaiting[key];
+        keep();
+      }
     }
     // Taps made while this was on its way stay on screen and go out next.
     if (pending[key] === tapped) delete pending[key];
     document.body.toggleAttribute("data-sending", false);
+    setInfo.textContent = note;
     await load();
-    if (awaiting[key]) setInfo.textContent = "Sent, waiting for the unit to report it";
+    if (!failed && awaiting[key]) setInfo.textContent = `${note}, waiting for the unit to report it`;
   }
 
   controls.addEventListener("click", (e) => {
