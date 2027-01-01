@@ -11,8 +11,9 @@ import { batteryOrigin, NO_SPLIT, rollupDay, splitHour, toHourly, toSample, type
 import { addDays, dayStart, localDay, localParts } from "./time";
 
 const LOCK_S = 120;
-// How long after a change the unit is read again.
-const SETTLE_MS = 5000;
+// How long after a change the unit is read again. After 5 s it has still
+// answered with the old value.
+const SETTLE_MS = 8000;
 const BACKOFF_MIN_S = 5 * 60;
 const BACKOFF_MAX_S = 60 * 60;
 // Renew the access token this long before it runs out.
